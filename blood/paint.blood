@@ -1,0 +1,586 @@
+
+// ---------------------------------------------------------------------------
+// Colour: filling a region of the surface, and turning the colours of a file
+// into a few filaments. Uses the mesh helpers of mend.blood.
+bridge "C" paint {
+ fn pow(x:f64,y:f64)->f64;
+ fn cbrt(x:f64)->f64;
+ fn floor(x:f64)->f64;
+}
+fn pnormal(p:usize,t:usize,f:usize,o:usize){
+ let mut k:usize=0;
+ let mut l:f64=0.0f64;
+ while k<3{
+  let c:f64=mcross(p,gi(t,f*3),gi(t,f*3+1),gi(t,f*3+2),k);
+  sd(o,k,c);l=l+c*c;
+  k=k+1;
+ }
+ l=shape.sqrt(l);
+ if l>0.0f64{sd(o,0,gd(o,0)/l);sd(o,1,gd(o,1)/l);sd(o,2,gd(o,2)/l);}
+}
+// Walk straight over the surface from the middle of half-edge h into its face, for
+// `reach`. o gets the normal found there. q is work space for nine numbers.
+fn pwalk(p:usize,t:usize,twin:usize,h:usize,reach:f64,o:usize,q:usize){
+ let d:usize=q+24;
+ let e:usize=q+48;
+ let mut at:usize=h;
+ let mut left:f64=reach;
+ let mut k:usize=0;
+ while k<3{sd(q,k,(mx(p,gi(t,h),k)+mx(p,gi(t,mnext(h)),k))*0.5f64);k=k+1;}
+ pnormal(p,t,h/3,o);
+ // Into the face, square to the edge.
+ k=0;
+ while k<3{sd(e,k,mx(p,gi(t,mnext(h)),k)-mx(p,gi(t,h),k));k=k+1;}
+ pcross(o,e,d);
+ punit(d);
+ let mut steps:usize=0;
+ while steps<64{
+  steps=steps+1;
+  let mut out:usize=at;
+  let mut far:f64=1.0e300f64;
+  let mut g:usize=mnext(at);
+  let mut side:usize=0;
+  while side<2{
+   // Where the path leaves through edge g: distance to its line over speed.
+   k=0;
+   while k<3{sd(e,k,mx(p,gi(t,mnext(g)),k)-mx(p,gi(t,g),k));k=k+1;}
+   let ox:f64=gd(e,1)*gd(o,2)-gd(e,2)*gd(o,1);
+   let oy:f64=gd(e,2)*gd(o,0)-gd(e,0)*gd(o,2);
+   let oz:f64=gd(e,0)*gd(o,1)-gd(e,1)*gd(o,0);
+   let speed:f64=ox*gd(d,0)+oy*gd(d,1)+oz*gd(d,2);
+   if speed>0.0f64{
+    let a:usize=gi(t,g);
+    let s:f64=maxd(0.0f64,(ox*(mx(p,a,0)-gd(q,0))+oy*(mx(p,a,1)-gd(q,1))+oz*(mx(p,a,2)-gd(q,2)))/speed);
+    if s<far{far=s;out=g;}
+   }
+   g=mnext(g);
+   side=side+1;
+  }
+  if out==at || far>=left || gu(twin,out)==0{return;}
+  left=left-far;
+  k=0;
+  while k<3{sd(q,k,gd(q,k)+gd(d,k)*far);k=k+1;}
+  at=gu(twin,out)-1;
+  // Lean the direction into the next face.
+  pnormal(p,t,at/3,o);
+  let lean:f64=mdot(d,o);
+  k=0;
+  while k<3{sd(d,k,gd(d,k)-lean*gd(o,k));k=k+1;}
+  punit(d);
+ }
+}
+fn pcross(a:usize,b:usize,o:usize){
+ sd(o,0,gd(a,1)*gd(b,2)-gd(a,2)*gd(b,1));
+ sd(o,1,gd(a,2)*gd(b,0)-gd(a,0)*gd(b,2));
+ sd(o,2,gd(a,0)*gd(b,1)-gd(a,1)*gd(b,0));
+}
+fn punit(a:usize){
+ let l:f64=shape.sqrt(mdot(a,a));
+ if l>0.0f64{sd(a,0,gd(a,0)/l);sd(a,1,gd(a,1)/l);sd(a,2,gd(a,2)/l);}
+}
+// Mark the faces reached from `seed` through faces of its colour, without crossing
+// a fold. A fold is a turn sharper than acos(limit) within `reach` to either side,
+// so it is found on coarse and on finely rounded edges. limit below -1: colour only.
+pub fn vig_region(v:*const f32,nv:usize,idx:*const u32,tris:usize,paint:*const u8,seed:usize,reach:f64,limit:f64,mark:*mut u8)->usize{
+ let p:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let c:usize=@unsafe{paint as usize};
+ let m:usize=@unsafe{mark as usize};
+ let twin:usize=take(tris*3);
+ mtwins(t,tris,nv,twin);
+ let list:usize=take(tris);
+ // Half-edges that hit a fold, kept for the second pass.
+ let rim:usize=take(tris*3);
+ let from:usize=take(tris);
+ let w:usize=take(24);
+ let a:usize=w+72;
+ let b:usize=w+96;
+ let n:usize=w+120;
+ let mut held:usize=0;
+ let mut count:usize=1;
+ let mut head:usize=0;
+ su(list,0,seed);sb(m,seed,1);
+ while head<count{
+  let f:usize=gu(list,head);
+  let mut k:usize=0;
+  while k<3{
+   let o:usize=gu(twin,f*3+k);
+   if o>0{
+    let g:usize=(o-1)/3;
+    if gb(m,g)==0 && gb(c,g)==gb(c,seed){
+     let mut open:i32=1;
+     if limit>= -1.0f64{
+      pwalk(p,t,twin,f*3+k,reach,a,w);
+      pwalk(p,t,twin,o-1,reach,b,w);
+      if mdot(a,b)<limit{open=0;}
+     }
+     if open==1{sb(m,g,1);su(list,count,g);count=count+1;}
+     else{su(rim,held,o);su(from,f,f+1);held=held+1;}
+    }
+   }
+   k=k+1;
+  }
+  head=head+1;
+ }
+ // A rounded fold is a band of small faces that belong to neither side yet. Take
+ // those that still lean towards this one.
+ let core:usize=count;
+ head=0;
+ while head<core{
+  let f:usize=gu(list,head);
+  if gu(from,f)==f+1{su(list,count,f);count=count+1;}
+  head=head+1;
+ }
+ // From here the queue holds rim faces and then the ones they add.
+ let mut size:usize=core;
+ let mut tail:usize=count;
+ head=core;
+ give(rim);
+ let queue:usize=take(tris+1);
+ let mut i:usize=core;
+ tail=0;
+ while i<count{su(queue,tail,gu(list,i));tail=tail+1;i=i+1;}
+ head=0;
+ while head<tail{
+  let f:usize=gu(queue,head);
+  pnormal(p,t,gu(from,f)-1,a);
+  let mut k:usize=0;
+  while k<3{
+   let o:usize=gu(twin,f*3+k);
+   if o>0{
+    let g:usize=(o-1)/3;
+    if gb(m,g)==0 && gb(c,g)==gb(c,seed){
+     pwalk(p,t,twin,o-1,reach*2.0f64,b,w);
+     pnormal(p,t,g,n);
+     if mdot(n,a)>mdot(n,b)+0.000001f64{
+      sb(m,g,1);su(from,g,gu(from,f));su(queue,tail,g);tail=tail+1;size=size+1;
+     }
+    }
+   }
+   k=k+1;
+  }
+  head=head+1;
+ }
+ give(twin);give(list);give(from);give(queue);give(w);
+ size
+}
+// ---------------------------------------------------------------------------
+fn plinear(x:f64)->f64{
+ if x<=0.04045f64{return x/12.92f64;}
+ paint.pow((x+0.055f64)/1.055f64,2.4f64)
+}
+// Linear red, green, blue to OKLab, where distance matches what the eye sees.
+pub fn vig_lab(rgb:*const f32,n:usize,out:*mut f32){
+ let p:usize=@unsafe{rgb as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut i:usize=0;
+ while i<n{
+  let r:f64=gf(p,i*3) as f64;
+  let g:f64=gf(p,i*3+1) as f64;
+  let b:f64=gf(p,i*3+2) as f64;
+  let l:f64=paint.cbrt(0.4122214708f64*r+0.5363325363f64*g+0.0514459929f64*b);
+  let m:f64=paint.cbrt(0.2119034982f64*r+0.6806995451f64*g+0.1073969566f64*b);
+  let s:f64=paint.cbrt(0.0883024619f64*r+0.2817188376f64*g+0.6299787005f64*b);
+  sf(o,i*3,(0.2104542553f64*l+0.7936177850f64*m-0.0040720468f64*s) as f32);
+  sf(o,i*3+1,(1.9779984951f64*l-2.4285922050f64*m+0.4505937099f64*s) as f32);
+  sf(o,i*3+2,(0.0259040371f64*l+0.7827717662f64*m-0.8086757660f64*s) as f32);
+  i=i+1;
+ }
+}
+// Texture coordinate to a pixel. 0 repeats, 1 clamps, 2 mirrors.
+fn pwrap(x:f64,n:usize,mode:usize)->usize{
+ let mut u:f64=x;
+ if mode==0{u=u-paint.floor(u);}
+ if mode==2{
+  u=u-2.0f64*paint.floor(u*0.5f64);
+  if u>1.0f64{u=2.0f64-u;}
+ }
+ let q:f64=u*(n as f64);
+ if !(q>0.0f64){return 0;}
+ let i:usize=q as usize;
+ if i>=n{return n-1;}
+ i
+}
+// Mean texture colour of each face, linear. uv: six numbers per face.
+pub fn vig_sample(uv:*const f32,n:usize,image:*const u8,w:usize,h:usize,wu:usize,wv:usize,out:*mut f32){
+ let p:usize=@unsafe{uv as usize};
+ let q:usize=@unsafe{image as usize};
+ let o:usize=@unsafe{out as usize};
+ let line:usize=take(256);
+ let mut i:usize=0;
+ while i<256{sd(line,i,plinear((i as f64)/255.0f64));i=i+1;}
+ i=0;
+ while i<n{
+  let u0:f64=gf(p,i*6) as f64;
+  let v0:f64=gf(p,i*6+1) as f64;
+  let u1:f64=(gf(p,i*6+2) as f64)-u0;
+  let v1:f64=(gf(p,i*6+3) as f64)-v0;
+  let u2:f64=(gf(p,i*6+4) as f64)-u0;
+  let v2:f64=(gf(p,i*6+5) as f64)-v0;
+  // About one sample per pixel covered, at most 36.
+  let area:f64=absd(u1*v2-u2*v1)*0.5f64*(w as f64)*(h as f64);
+  let mut k:usize=1;
+  while k<8 && ((k*(k+1)/2) as f64)<area{k=k+1;}
+  let mut r:f64=0.0f64;
+  let mut g:f64=0.0f64;
+  let mut b:f64=0.0f64;
+  let mut a:usize=0;
+  while a<k{
+   let mut c:usize=0;
+   while a+c<k{
+    let s:f64=((a as f64)+0.333333f64)/(k as f64);
+    let t:f64=((c as f64)+0.333333f64)/(k as f64);
+    let x:usize=pwrap(u0+s*u1+t*u2,w,wu);
+    let y:usize=pwrap(v0+s*v1+t*v2,h,wv);
+    let z:usize=(y*w+x)*3;
+    r=r+gd(line,gb(q,z) as usize);
+    g=g+gd(line,gb(q,z+1) as usize);
+    b=b+gd(line,gb(q,z+2) as usize);
+    c=c+1;
+   }
+   a=a+1;
+  }
+  let m:f64=(k*(k+1)/2) as f64;
+  sf(o,i*3,(r/m) as f32);sf(o,i*3+1,(g/m) as f32);sf(o,i*3+2,(b/m) as f32);
+  i=i+1;
+ }
+ give(line);
+}
+// ---------------------------------------------------------------------------
+// Cut faces with an edge longer than `most` until none is left. The choice looks at
+// one edge at a time, so neighbours cut a shared edge alike. Fifteen numbers per
+// face: position and texture coordinate of each corner. Returns the faces needed.
+fn plong(p:usize,a:usize,b:usize)->f64{
+ let x:f64=(gf(p,a*5)-gf(p,b*5)) as f64;
+ let y:f64=(gf(p,a*5+1)-gf(p,b*5+1)) as f64;
+ let z:f64=(gf(p,a*5+2)-gf(p,b*5+2)) as f64;
+ x*x+y*y+z*z
+}
+fn pcopy(p:usize,a:usize,o:usize,b:usize){
+ let mut k:usize=0;
+ while k<5{sf(o,b*5+k,gf(p,a*5+k));k=k+1;}
+}
+fn phalf(p:usize,a:usize,b:usize,o:usize,c:usize){
+ let mut k:usize=0;
+ while k<5{sf(o,c*5+k,(gf(p,a*5+k)+gf(p,b*5+k))*0.5f32);k=k+1;}
+}
+pub fn vig_refine(src:*const f32,n:usize,most:f64,out:*mut f32,source:*mut u32,cap:usize)->usize{
+ let p:usize=@unsafe{src as usize};
+ let o:usize=@unsafe{out as usize};
+ let s:usize=@unsafe{source as usize};
+ // Each cut replaces one waiting face by up to four; 24 rounds fit easily.
+ let st:usize=take(15*128);
+ let c:usize=take(15);
+ let mut m:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  pcopy(p,i*3,st,0);pcopy(p,i*3+1,st,1);pcopy(p,i*3+2,st,2);
+  let mut top:usize=1;
+  while top>0{
+   top=top-1;
+   let mut k:usize=0;
+   while k<3{pcopy(st,top*3+k,c,k);k=k+1;}
+   let mut set:usize=0;
+   if top<120{
+    if plong(c,0,1)>most*most{set=set+1;}
+    if plong(c,1,2)>most*most{set=set+2;}
+    if plong(c,2,0)>most*most{set=set+4;}
+   }
+   if set==0{
+    if m<cap{pcopy(c,0,o,m*3);pcopy(c,1,o,m*3+1);pcopy(c,2,o,m*3+2);s32(s,m,i as u32);}
+    m=m+1;
+   }else{
+    // Corners 0 1 2, middles 3 4 5 of edges 01 12 20.
+    phalf(c,0,1,c,3);phalf(c,1,2,c,4);phalf(c,2,0,c,5);
+    if set==7{top=pput(st,top,c,0,3,5);top=pput(st,top,c,3,1,4);top=pput(st,top,c,5,4,2);top=pput(st,top,c,3,4,5);}
+    if set==1{top=pput(st,top,c,0,3,2);top=pput(st,top,c,3,1,2);}
+    if set==2{top=pput(st,top,c,1,4,0);top=pput(st,top,c,4,2,0);}
+    if set==4{top=pput(st,top,c,2,5,1);top=pput(st,top,c,5,0,1);}
+    if set==3{top=pput(st,top,c,3,1,4);top=pput(st,top,c,0,3,4);top=pput(st,top,c,0,4,2);}
+    if set==6{top=pput(st,top,c,4,2,5);top=pput(st,top,c,1,4,5);top=pput(st,top,c,1,5,0);}
+    if set==5{top=pput(st,top,c,5,0,3);top=pput(st,top,c,2,5,3);top=pput(st,top,c,2,3,1);}
+   }
+  }
+  i=i+1;
+ }
+ give(st);give(c);
+ m
+}
+fn pput(st:usize,top:usize,c:usize,i:usize,j:usize,k:usize)->usize{
+ pcopy(c,i,st,top*3);pcopy(c,j,st,top*3+1);pcopy(c,k,st,top*3+2);
+ top+1
+}
+// ---------------------------------------------------------------------------
+fn pgap(a:usize,i:usize,b:usize,j:usize)->f64{
+ let x:f64=gd(a,i*4+1)-gd(b,j*4+1);
+ let y:f64=gd(a,i*4+2)-gd(b,j*4+2);
+ let z:f64=gd(a,i*4+3)-gd(b,j*4+3);
+ x*x+y*y+z*z
+}
+// Pick up to `most` colours that stand for n faces. pal: three numbers each, by
+// falling area. label: the colour of every face. Returns how many.
+pub fn vig_palette(lab:*const f32,area:*const f32,n:usize,most:usize,bias:f64,pal:*mut f32,label:*mut u8)->usize{
+ let p:usize=@unsafe{lab as usize};
+ let w:usize=@unsafe{area as usize};
+ let o:usize=@unsafe{pal as usize};
+ let q:usize=@unsafe{label as usize};
+ // Boxes of nearly equal colour: weight and weighted sums, then means.
+ let side:usize=40;
+ let hist:usize=take(side*side*side*4);
+ let mut total:f64=0.0f64;
+ let mut i:usize=0;
+ while i<n{
+  let a:f64=(gf(w,i) as f64)+0.000000000001f64;
+  let h:usize=pbox(p,i,side)*4;
+  sd(hist,h,gd(hist,h)+a);
+  let mut k:usize=0;
+  while k<3{sd(hist,h+k+1,gd(hist,h+k+1)+a*(gf(p,i*3+k) as f64));k=k+1;}
+  total=total+a;
+  i=i+1;
+ }
+ let mut m:usize=0;
+ i=0;
+ while i<side*side*side{
+  let a:f64=gd(hist,i*4);
+  if a>0.0f64{
+   sd(hist,m*4,a);
+   sd(hist,m*4+1,gd(hist,i*4+1)/a);sd(hist,m*4+2,gd(hist,i*4+2)/a);sd(hist,m*4+3,gd(hist,i*4+3)/a);
+   m=m+1;
+  }
+  i=i+1;
+ }
+ // Seeds: always the box that is worst served, by distance and a little by size.
+ let cap:usize=28;
+ let c:usize=take(cap*4);
+ let sum:usize=take(cap*4);
+ let mut count:usize=0;
+ let mut go:i32=1;
+ while go==1 && count<cap{
+  let mut best:f64=0.0f64;
+  let mut pick:usize=m;
+  i=0;
+  while i<m{
+   let share:f64=gd(hist,i*4)/total;
+   if share>0.0001f64 || count==0{
+    let mut d:f64=1.0f64;
+    let mut j:usize=0;
+    while j<count{d=mind(d,pgap(hist,i,c,j));j=j+1;}
+    let s:f64=d*shape.sqrt(share);
+    if s>best && d>0.0004f64{best=s;pick=i;}
+   }
+   i=i+1;
+  }
+  if pick==m{go=0;}else{
+   let mut k:usize=0;
+   while k<4{sd(c,count*4+k,gd(hist,pick*4+k));k=k+1;}
+   count=count+1;
+  }
+ }
+ let mut turn:usize=0;
+ while turn<12{
+  fill(sum,cap*4);
+  i=0;
+  while i<m{
+   let j:usize=pnear(hist,i,c,count);
+   let a:f64=gd(hist,i*4);
+   sd(sum,j*4,gd(sum,j*4)+a);
+   let mut k:usize=1;
+   while k<4{sd(sum,j*4+k,gd(sum,j*4+k)+a*gd(hist,i*4+k));k=k+1;}
+   i=i+1;
+  }
+  let mut j:usize=0;
+  while j<count{
+   let a:f64=gd(sum,j*4);
+   sd(c,j*4,a);
+   if a>0.0f64{let mut k:usize=1;while k<4{sd(c,j*4+k,gd(sum,j*4+k)/a);k=k+1;}}
+   j=j+1;
+  }
+  turn=turn+1;
+ }
+ // Merge the pair that costs least. A bias below one lets a small vivid detail
+ // outlast two shades of one large area.
+ go=1;
+ while go==1 && count>1{
+  let mut best:f64=1.0e300f64;
+  let mut x:usize=0;
+  let mut y:usize=1;
+  i=0;
+  while i<count{
+   let mut j:usize=i+1;
+   while j<count{
+    let d:f64=pgap(c,i,c,j);
+    let s:f64=d*paint.pow(mind(gd(c,i*4),gd(c,j*4))/total,bias);
+    if s<best{best=s;x=i;y=j;}
+    j=j+1;
+   }
+   i=i+1;
+  }
+  if count<=most && pgap(c,x,c,y)>0.004f64{go=0;}else{
+   let a:f64=gd(c,x*4);
+   let b:f64=gd(c,y*4);
+   let mut k:usize=1;
+   while k<4{
+    if a+b>0.0f64{sd(c,x*4+k,(gd(c,x*4+k)*a+gd(c,y*4+k)*b)/(a+b));}
+    k=k+1;
+   }
+   sd(c,x*4,a+b);
+   count=count-1;
+   k=0;
+   while k<4{sd(c,y*4+k,gd(c,count*4+k));k=k+1;}
+  }
+ }
+ // Largest first.
+ i=0;
+ while i<count{
+  let mut j:usize=i+1;
+  while j<count{
+   if gd(c,j*4)>gd(c,i*4){
+    let mut k:usize=0;
+    while k<4{let v:f64=gd(c,i*4+k);sd(c,i*4+k,gd(c,j*4+k));sd(c,j*4+k,v);k=k+1;}
+   }
+   j=j+1;
+  }
+  sf(o,i*3,gd(c,i*4+1) as f32);sf(o,i*3+1,gd(c,i*4+2) as f32);sf(o,i*3+2,gd(c,i*4+3) as f32);
+  i=i+1;
+ }
+ i=0;
+ while i<n{
+  let mut k:usize=0;
+  while k<3{sd(sum,k+1,gf(p,i*3+k) as f64);k=k+1;}
+  sb(q,i,pnear(sum,0,c,count) as i32);
+  i=i+1;
+ }
+ give(hist);give(c);give(sum);
+ count
+}
+fn pbox(p:usize,i:usize,side:usize)->usize{
+ let l:usize=pcell(gf(p,i*3) as f64,side);
+ let a:usize=pcell((gf(p,i*3+1) as f64)+0.5f64,side);
+ let b:usize=pcell((gf(p,i*3+2) as f64)+0.5f64,side);
+ (l*side+a)*side+b
+}
+fn pcell(x:f64,side:usize)->usize{
+ if !(x>0.0f64){return 0;}
+ let i:usize=(x*(side as f64)) as usize;
+ if i>=side{return side-1;}
+ i
+}
+fn pnear(a:usize,i:usize,c:usize,n:usize)->usize{
+ let mut best:f64=1.0e300f64;
+ let mut pick:usize=0;
+ let mut j:usize=0;
+ while j<n{
+  let d:f64=pgap(a,i,c,j);
+  if d<best{best=d;pick=j;}
+  j=j+1;
+ }
+ pick
+}
+// Straighten the borders between colours, then give patches smaller than `least`
+// to the neighbour they share most border with.
+pub fn vig_calm(v:*const f32,nv:usize,idx:*const u32,tris:usize,lab:*const f32,pal:*const f32,colours:usize,pull:f64,least:f64,label:*mut u8){
+ let p:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let l:usize=@unsafe{lab as usize};
+ let o:usize=@unsafe{pal as usize};
+ let q:usize=@unsafe{label as usize};
+ let twin:usize=take(tris*3);
+ mtwins(t,tris,nv,twin);
+ let c:usize=take(colours*4);
+ let one:usize=take(4);
+ let side:usize=take(colours);
+ let mut i:usize=0;
+ while i<colours{
+  let mut k:usize=0;
+  while k<3{sd(c,i*4+k+1,gf(o,i*3+k) as f64);k=k+1;}
+  i=i+1;
+ }
+ let mut turn:usize=0;
+ while turn<10{
+  i=0;
+  while i<tris{
+   let own:usize=gb(q,i) as usize;
+   let mut mixed:i32=0;
+   let mut k:usize=0;
+   while k<3{
+    let g:usize=gu(twin,i*3+k);
+    if g>0{if gb(q,(g-1)/3) as usize!=own{mixed=1;}}
+    k=k+1;
+   }
+   if mixed==1{
+    fill(side,colours);
+    let mut all:f64=0.0f64;
+    k=0;
+    while k<3{
+     let e:f64=shape.sqrt(mfar(p,gi(t,i*3+k),gi(t,mnext(i*3+k))));
+     let g:usize=gu(twin,i*3+k);
+     all=all+e;
+     if g>0{let j:usize=gb(q,(g-1)/3) as usize;sd(side,j,gd(side,j)+e);}
+     k=k+1;
+    }
+    k=0;
+    while k<3{sd(one,k+1,gf(l,i*3+k) as f64);k=k+1;}
+    let mut best:f64=1.0e300f64;
+    let mut pick:usize=own;
+    let mut j:usize=0;
+    while j<colours{
+     if j==own || gd(side,j)>0.0f64{
+      let s:f64=pgap(one,0,c,j)-pull*gd(side,j)/maxd(all,0.000000000001f64);
+      if s<best{best=s;pick=j;}
+     }
+     j=j+1;
+    }
+    sb(q,i,pick as i32);
+   }
+   i=i+1;
+  }
+  turn=turn+1;
+ }
+ let r:usize=take(tris);
+ let size:usize=take(tris);
+ let list:usize=take(tris);
+ turn=0;
+ while turn<3{
+  fill(r,tris);
+  i=0;
+  while i<tris{
+   if gu(r,i)==0{
+    let own:i32=gb(q,i);
+    let mut head:usize=0;
+    let mut n:usize=1;
+    let mut a:f64=0.0f64;
+    fill(side,colours);
+    su(list,0,i);su(r,i,1);
+    while head<n{
+     let f:usize=gu(list,head);
+     a=a+marea(p,gi(t,f*3),gi(t,f*3+1),gi(t,f*3+2));
+     let mut k:usize=0;
+     while k<3{
+      let g:usize=gu(twin,f*3+k);
+      if g>0{
+       let b:usize=(g-1)/3;
+       if gb(q,b)==own{if gu(r,b)==0{su(r,b,1);su(list,n,b);n=n+1;}}
+       else{
+        let j:usize=gb(q,b) as usize;
+        sd(side,j,gd(side,j)+shape.sqrt(mfar(p,gi(t,f*3+k),gi(t,mnext(f*3+k)))));
+       }
+      }
+      k=k+1;
+     }
+     head=head+1;
+    }
+    if a<least{
+     let mut best:f64=0.0f64;
+     let mut pick:i32=own;
+     let mut j:usize=0;
+     while j<colours{if gd(side,j)>best{best=gd(side,j);pick=j as i32;} j=j+1;}
+     head=0;
+     while head<n{sb(q,gu(list,head),pick);head=head+1;}
+    }
+   }
+   i=i+1;
+  }
+  turn=turn+1;
+ }
+ give(twin);give(c);give(one);give(side);give(r);give(size);give(list);
+}

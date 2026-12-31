@@ -1,0 +1,414 @@
+
+// ---------------------------------------------------------------------------
+// Finding necks: places where a small flat cut frees a large part. Works on a grid
+// of unit cells holding a piece number per cell, 0 outside.
+fn kabs(a:i64)->i64{if a<0{return 0-a;} a}
+// Cells whose centre lies inside a closed mesh, by summing crossings up each column.
+fn kfill(p:usize,t:usize,tris:usize,g:usize,nx:usize,ny:usize,nz:usize){
+ let ox:f64=0.5137f64;
+ let oy:f64=0.4871f64;
+ let mut i:usize=0;
+ while i<tris{
+  let a:usize=gi(t,i*3);
+  let b:usize=gi(t,i*3+1);
+  let c:usize=gi(t,i*3+2);
+  let ax:f64=mx(p,a,0);let ay:f64=mx(p,a,1);
+  let bx:f64=mx(p,b,0);let by:f64=mx(p,b,1);
+  let cx:f64=mx(p,c,0);let cy:f64=mx(p,c,1);
+  let s:f64=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);
+  if s!=0.0f64{
+   let mut x:usize=mfrom(mind(ax,mind(bx,cx))-ox);
+   let ex:usize=mupto(maxd(ax,maxd(bx,cx))-ox,nx);
+   while x<ex{
+    let px:f64=(x as f64)+ox;
+    let mut y:usize=mfrom(mind(ay,mind(by,cy))-oy);
+    let ey:usize=mupto(maxd(ay,maxd(by,cy))-oy,ny);
+    while y<ey{
+     let py:f64=(y as f64)+oy;
+     let u:f64=((bx-px)*(cy-py)-(by-py)*(cx-px))/s;
+     let v:f64=((cx-px)*(ay-py)-(cy-py)*(ax-px))/s;
+     let w:f64=1.0f64-u-v;
+     if u>=0.0f64 && v>=0.0f64 && w>=0.0f64{
+      let z:f64=u*mx(p,a,2)+v*mx(p,b,2)+w*mx(p,c,2);
+      let k:usize=mfrom(z-0.5f64);
+      if k<nz{
+       let at:usize=(k*ny+y)*nx+x;
+       if s>0.0f64{sl(g,at,gl(g,at)-1);}else{sl(g,at,gl(g,at)+1);}
+      }
+     }
+     y=y+1;
+    }
+    x=x+1;
+   }
+  }
+  i=i+1;
+ }
+ let flat:usize=nx*ny;
+ i=flat;
+ while i<flat*nz{sl(g,i,gl(g,i)+gl(g,i-flat));i=i+1;}
+ // Any positive winding is solid. The rim stays empty, so no step leaves the grid.
+ i=0;
+ while i<flat*nz{
+  let x:usize=i%nx;
+  let y:usize=(i/nx)%ny;
+  let z:usize=i/flat;
+  if gl(g,i)>0 && x>1 && y>1 && z>1 && x+2<nx && y+2<ny && z+2<nz{su(g,i,1);}else{su(g,i,0);}
+  i=i+1;
+ }
+}
+// Distance to the outside in cells, by two sweeps over the 26 neighbours.
+fn kdepth(g:usize,d:usize,nx:usize,ny:usize,nz:usize){
+ let all:usize=nx*ny*nz;
+ let mut i:usize=0;
+ while i<all{if gu(g,i)==0{sd(d,i,0.0f64);}else{sd(d,i,100000.0f64);} i=i+1;}
+ let mut back:usize=0;
+ while back<2{
+  i=0;
+  while i<all{
+   let mut at:usize=i;
+   if back==1{at=all-1-i;}
+   if gu(g,at)>0{
+    let mut best:f64=gd(d,at);
+    let mut k:usize=0;
+    while k<13{
+     let dx:usize=k%3;
+     let dy:usize=(k/3)%3;
+     let dz:usize=k/9;
+     let mut off:usize=(1*nx*ny+nx+1)-(dz*nx*ny+dy*nx+dx);
+     let mut q:usize=at-off;
+     if back==1{q=at+off;}
+     let mut n:usize=0;
+     if dx!=1{n=n+1;}
+     if dy!=1{n=n+1;}
+     if dz!=1{n=n+1;}
+     let mut w:f64=1.0f64;
+     if n==2{w=1.41421356f64;}
+     if n==3{w=1.73205081f64;}
+     best=mind(best,gd(d,q)+w);
+     k=k+1;
+    }
+    sd(d,at,best);
+   }
+   i=i+1;
+  }
+  back=back+1;
+ }
+}
+fn kdot(at:usize,p:usize,dir:usize,nx:usize,ny:usize)->i64{
+ let x:i64=((at%nx) as i64)-((p%nx) as i64);
+ let y:i64=(((at/nx)%ny) as i64)-(((p/nx)%ny) as i64);
+ let z:i64=((at/(nx*ny)) as i64)-((p/(nx*ny)) as i64);
+ (x*gl(dir,0)+y*gl(dir,1)+z*gl(dir,2))*2
+}
+fn ksum(dir:usize)->i64{kabs(gl(dir,0))+kabs(gl(dir,1))+kabs(gl(dir,2))}
+// The part of the plane through p that is connected to it. Marks its cells with
+// `stamp`, lists them, and gives up beyond `most`.
+fn ksection(g:usize,mark:usize,stamp:usize,list:usize,p:usize,dir:usize,nx:usize,ny:usize,most:usize)->usize{
+ let own:usize=gu(g,p);
+ let sum:i64=ksum(dir);
+ let mut n:usize=1;
+ let mut head:usize=0;
+ su(list,0,p);su(mark,p,stamp);
+ while head<n{
+  let at:usize=gu(list,head);
+  let mut k:usize=0;
+  while k<6{
+   let q:usize=mstep(at,k,nx,ny);
+   if gu(g,q)==own && gu(mark,q)!=stamp{
+    let s:i64=kdot(q,p,dir,nx,ny);
+    if s>=0-sum && s<sum{
+     if n>most{return n;}
+     su(mark,q,stamp);su(list,n,q);n=n+1;
+    }
+   }
+   k=k+1;
+  }
+  head=head+1;
+ }
+ n
+}
+// Cells above a marked section, listed after it. 0 when a way round leads to the
+// other side, so the cut would free nothing.
+fn kabove(g:usize,mark:usize,stamp:usize,list:usize,n:usize,p:usize,dir:usize,nx:usize,ny:usize)->usize{
+ let own:usize=gu(g,p);
+ let sum:i64=ksum(dir);
+ let mut m:usize=n;
+ let mut head:usize=0;
+ while head<m{
+  let at:usize=gu(list,head);
+  let mut k:usize=0;
+  while k<6{
+   let q:usize=mstep(at,k,nx,ny);
+   if gu(g,q)==own{
+    let seen:usize=gu(mark,q);
+    if head<n{
+     if seen!=stamp && seen!=stamp+1 && kdot(q,p,dir,nx,ny)>=sum{su(mark,q,stamp+1);su(list,m,q);m=m+1;}
+    }else{
+     if seen==stamp{if kdot(at,p,dir,nx,ny)<0-sum{return 0;}}
+     else if seen!=stamp+1{su(mark,q,stamp+1);su(list,m,q);m=m+1;}
+    }
+   }
+   k=k+1;
+  }
+  head=head+1;
+ }
+ m-n
+}
+fn ktint(c:usize,at:usize,nx:usize,ny:usize)->usize{
+ if gu(c,at)>0{return gu(c,at);}
+ let mut k:usize=0;
+ while k<6{let q:usize=mstep(at,k,nx,ny);if gu(c,q)>0{return gu(c,q);} k=k+1;}
+ 0
+}
+// Share of the rim of a section where the paint differs from one side to the other.
+fn krim(g:usize,c:usize,list:usize,n:usize,dir:usize,nx:usize,ny:usize,nz:usize)->f64{
+ let len:f64=shape.sqrt((gl(dir,0)*gl(dir,0)+gl(dir,1)*gl(dir,1)+gl(dir,2)*gl(dir,2)) as f64);
+ let dx:f64=(gl(dir,0) as f64)*2.0f64/len;
+ let dy:f64=(gl(dir,1) as f64)*2.0f64/len;
+ let dz:f64=(gl(dir,2) as f64)*2.0f64/len;
+ let mut all:usize=0;
+ let mut split:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  let at:usize=gu(list,i);
+  let mut edge:i32=0;
+  let mut k:usize=0;
+  while k<6{if gu(g,mstep(at,k,nx,ny))==0{edge=1;} k=k+1;}
+  if edge==1{
+   let x:f64=((at%nx) as f64)+0.5f64;
+   let y:f64=(((at/nx)%ny) as f64)+0.5f64;
+   let z:f64=((at/(nx*ny)) as f64)+0.5f64;
+   let a:usize=ktint(c,kcell(x+dx,y+dy,z+dz,nx,ny,nz),nx,ny);
+   let b:usize=ktint(c,kcell(x-dx,y-dy,z-dz,nx,ny,nz),nx,ny);
+   if a>0 && b>0{all=all+1;if a!=b{split=split+1;}}
+  }
+  i=i+1;
+ }
+ if all==0{return 0.0f64;}
+ (split as f64)/(all as f64)
+}
+fn kclip(x:f64,n:usize)->usize{
+ if !(x>1.0f64){return 1;}
+ let i:usize=x as usize;
+ if i+2>n{return n-2;}
+ i
+}
+fn kcell(x:f64,y:f64,z:f64,nx:usize,ny:usize,nz:usize)->usize{
+ (kclip(z,nz)*ny+kclip(y,ny))*nx+kclip(x,nx)
+}
+// Paint on the grid, from points spread over each face.
+fn kpaint(p:usize,t:usize,tris:usize,paint:usize,c:usize,nx:usize,ny:usize,nz:usize){
+ let mut i:usize=0;
+ while i<tris{
+  let a:usize=gi(t,i*3);
+  let b:usize=gi(t,i*3+1);
+  let e:usize=gi(t,i*3+2);
+  let far:f64=shape.sqrt(maxd(mfar(p,a,b),maxd(mfar(p,b,e),mfar(p,e,a))));
+  let k:usize=mfrom(far*1.4f64)+1;
+  let mut u:usize=0;
+  while u<=k{
+   let mut v:usize=0;
+   while u+v<=k{
+    let s:f64=((u as f64)+0.33f64)/((k as f64)+1.0f64);
+    let r:f64=((v as f64)+0.33f64)/((k as f64)+1.0f64);
+    let o:f64=1.0f64-s-r;
+    let x:f64=o*mx(p,a,0)+s*mx(p,b,0)+r*mx(p,e,0);
+    let y:f64=o*mx(p,a,1)+s*mx(p,b,1)+r*mx(p,e,1);
+    let z:f64=o*mx(p,a,2)+s*mx(p,b,2)+r*mx(p,e,2);
+    su(c,kcell(x,y,z,nx,ny,nz),(gb(paint,i) as usize)+1);
+    v=v+1;
+   }
+   u=u+1;
+  }
+  i=i+1;
+ }
+}
+// The 49 ways through a cell and its near neighbours, one of each opposite pair.
+fn kways(o:usize)->usize{
+ let mut n:usize=0;
+ let mut k:usize=63;
+ while k<125{
+  let x:i64=((k%5) as i64)-2;
+  let y:i64=(((k/5)%5) as i64)-2;
+  let z:i64=((k/25) as i64)-2;
+  if x%2!=0 || y%2!=0 || z%2!=0{sl(o,n*3,x);sl(o,n*3+1,y);sl(o,n*3+2,z);n=n+1;}
+  k=k+1;
+ }
+ n
+}
+// v in cells, clear of the rim by three. least: smallest volume and area worth a
+// cut. need: lowest score. Eight numbers per cut go to out, best first at each
+// step: a point, the direction of the freed part, the area, the score.
+pub fn vig_necks(v:*const f32,idx:*const u32,tris:usize,paint:*const u8,nx:usize,ny:usize,nz:usize,volume:f64,thin:f64,need:f64,out:*mut f64,cap:usize)->usize{
+ let p:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let tint:usize=@unsafe{paint as usize};
+ let o:usize=@unsafe{out as usize};
+ let all:usize=nx*ny*nz;
+ let g:usize=take(all);
+ let d:usize=take(all);
+ let c:usize=take(all);
+ let mark:usize=take(all);
+ let list:usize=take(all);
+ let ways:usize=take(200);
+ fill(g,all);fill(c,all);fill(mark,all);
+ kfill(p,t,tris,g,nx,ny,nz);
+ kdepth(g,d,nx,ny,nz);
+ kpaint(p,t,tris,tint,c,nx,ny,nz);
+ let count:usize=kways(ways);
+ let mut total:usize=0;
+ let mut i:usize=0;
+ while i<all{if gu(g,i)>0{total=total+1;} i=i+1;}
+ // One point per block of three cells, on the ridge of the depth.
+ let spot:usize=take(all/27+nx*ny+64);
+ let way:usize=take(all/27+nx*ny+64);
+ let size:usize=take(all/27+nx*ny+64);
+ let score:usize=take(all/27+nx*ny+64);
+ let mut m:usize=0;
+ let mut z:usize=0;
+ while z<nz{
+  let mut y:usize=0;
+  while y<ny{
+   let mut x:usize=0;
+   while x<nx{
+    let mut best:usize=0;
+    let mut top:f64=1.2f64;
+    let mut k:usize=0;
+    while k<27{
+     let a:usize=x+k%3;
+     let b:usize=y+(k/3)%3;
+     let e:usize=z+k/9;
+     if a<nx && b<ny && e<nz{
+      let at:usize=(e*ny+b)*nx+a;
+      if gu(g,at)>0 && gd(d,at)>top{top=gd(d,at);best=at;}
+     }
+     k=k+1;
+    }
+    if best>0{
+     let mut higher:usize=0;
+     k=0;
+     while k<27{
+      let q:usize=best+(k/9)*nx*ny+((k/3)%3)*nx+k%3-nx*ny-nx-1;
+      if gd(d,q)>top+0.01f64{higher=higher+1;}
+      k=k+1;
+     }
+     if higher<=8{su(spot,m,best);m=m+1;}
+    }
+    x=x+3;
+   }
+   y=y+3;
+  }
+  z=z+3;
+ }
+ // Smallest section through each point.
+ let mut stamp:usize=1;
+ let room:f64=paintroom(total as f64)/need;
+ i=0;
+ while i<m{
+  // A cut far wider than the ball that fits there is a slab, not a neck.
+  let r:f64=gd(d,gu(spot,i));
+  let mut best:f64=mind(room*1.5f64,25.0f64*r*r);
+  let mut pick:usize=count;
+  let mut k:usize=0;
+  while k<count{
+   let dir:usize=ways+k*24;
+   let len:f64=shape.sqrt((gl(dir,0)*gl(dir,0)+gl(dir,1)*gl(dir,1)+gl(dir,2)*gl(dir,2)) as f64);
+   let per:f64=len/(ksum(dir) as f64);
+   let most:usize=(best/per) as usize;
+   let n:usize=ksection(g,mark,stamp,list,gu(spot,i),dir,nx,ny,most);
+   stamp=stamp+2;
+   let a:f64=(n as f64)*per;
+   if n<=most && a<best{best=a;pick=k;}
+   k=k+1;
+  }
+  su(way,i,pick);sd(size,i,best);
+  if pick==count{sd(score,i,0.0f64);}else{sd(score,i,-1.0f64);}
+  i=i+1;
+ }
+ let whole:usize=take(cap+2);
+ let widest:usize=take(cap+2);
+ su(whole,1,total);
+ let mut pieces:usize=1;
+ let mut made:usize=0;
+ let mut go:i32=1;
+ while go==1 && made<cap{
+  i=0;
+  while i<=pieces{sd(widest,i,0.0f64);i=i+1;}
+  i=0;
+  while i<all{let h:usize=gu(g,i);if h>0{sd(widest,h,maxd(gd(widest,h),gd(d,i)));} i=i+1;}
+  let mut best:f64=need;
+  let mut pick:usize=m;
+  i=0;
+  while i<m{
+   let at:usize=gu(spot,i);
+   let own:usize=gu(g,at);
+   if gd(score,i)<0.0f64{
+    // Not measured yet in the piece it now belongs to.
+    sd(score,i,0.0f64);
+    let a:f64=gd(size,i);
+    let limit:f64=paintroom(gu(whole,own) as f64)/a*1.5f64;
+    let round:f64=shape.sqrt(a/3.14159265f64);
+    if own>0 && a>=thin && limit>need && gd(widest,own)-0.5f64>round*1.2f64{
+     let dir:usize=ways+gu(way,i)*24;
+     let n:usize=ksection(g,mark,stamp,list,at,dir,nx,ny,all);
+     let up:usize=kabove(g,mark,stamp,list,n,at,dir,nx,ny);
+     stamp=stamp+2;
+     let down:usize=gu(whole,own)-lower(gu(whole,own),n+up);
+     let part:f64=lower(up,down) as f64;
+     if up>0 && part>=volume{
+      let s:f64=paintroom(part*2.0f64)/a*(1.0f64+0.5f64*krim(g,c,list,n,dir,nx,ny,nz));
+      sd(score,i,s);
+     }
+    }
+   }
+   if gd(score,i)>best{best=gd(score,i);pick=i;}
+   i=i+1;
+  }
+  if pick==m{go=0;}else{
+   let at:usize=gu(spot,pick);
+   let own:usize=gu(g,at);
+   let dir:usize=ways+gu(way,pick)*24;
+   let n:usize=ksection(g,mark,stamp,list,at,dir,nx,ny,all);
+   let up:usize=kabove(g,mark,stamp,list,n,at,dir,nx,ny);
+   stamp=stamp+2;
+   let down:usize=gu(whole,own)-n-up;
+   let mut side:f64=1.0f64;
+   if up>down{side= -1.0f64;}
+   // Middle of the section, not the grid point it started from.
+   let mut x:f64=0.0f64;
+   let mut y:f64=0.0f64;
+   let mut w:f64=0.0f64;
+   i=0;
+   while i<n{
+    let q:usize=gu(list,i);
+    x=x+((q%nx) as f64)+0.5f64;y=y+(((q/nx)%ny) as f64)+0.5f64;w=w+((q/(nx*ny)) as f64)+0.5f64;
+    i=i+1;
+   }
+   let len:f64=shape.sqrt((gl(dir,0)*gl(dir,0)+gl(dir,1)*gl(dir,1)+gl(dir,2)*gl(dir,2)) as f64);
+   sd(o,made*8,x/(n as f64));sd(o,made*8+1,y/(n as f64));sd(o,made*8+2,w/(n as f64));
+   i=0;
+   while i<3{sd(o,made*8+3+i,side*(gl(dir,i) as f64)/len);i=i+1;}
+   sd(o,made*8+6,gd(size,pick));sd(o,made*8+7,best);
+   made=made+1;
+   // The upper side becomes a new piece; the cut itself belongs to none.
+   pieces=pieces+1;
+   i=0;
+   while i<n+up{
+    if i<n{su(g,gu(list,i),0);}else{su(g,gu(list,i),pieces);}
+    i=i+1;
+   }
+   su(whole,pieces,up);su(whole,own,down);
+   i=0;
+   while i<m{
+    let h:usize=gu(g,gu(spot,i));
+    if h==0{sd(score,i,0.0f64);}
+    if (h==own || h==pieces) && gu(way,i)<count{sd(score,i,-1.0f64);}
+    i=i+1;
+   }
+  }
+ }
+ give(g);give(d);give(c);give(mark);give(list);give(ways);give(spot);give(way);give(size);give(score);give(whole);give(widest);
+ made
+}
+// Area scale of half a volume.
+fn paintroom(v:f64)->f64{paint.pow(v*0.5f64,0.6666666667f64)}

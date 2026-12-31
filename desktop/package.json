@@ -1,0 +1,1 @@
+{"private":true,"type":"module","scripts":{"build":"esbuild frontend.js --bundle --minify --target=safari16 --outfile=ui/app.js"},"dependencies":{"esbuild":"^0.28.2","lucide":"^1.96.0","three":"^0.188.0"}}

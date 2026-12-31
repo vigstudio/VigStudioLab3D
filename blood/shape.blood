@@ -1,0 +1,455 @@
+
+// ---------------------------------------------------------------------------
+// Meshes: bounds, placement, shared vertices, resting faces, and the choices
+// made while splitting a model.
+bridge "C" shape {
+ fn sqrt(x:f64)->f64;
+ fn sqrtf(x:f32)->f32;
+ fn hypot(x:f64,y:f64)->f64;
+ fn fmod(x:f64,y:f64)->f64;
+ fn round(x:f64)->f64;
+}
+// out: lowest and highest corner, preset by the caller.
+pub fn vig_bounds(v:*const f32,n:usize,out:*mut f32){
+ let p:usize=@unsafe{v as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut k:usize=0;
+ while k<3{
+  let mut lo:f32=gf(o,k);
+  let mut hi:f32=gf(o,k+3);
+  let mut i:usize=k;
+  while i<n*3{
+   let x:f32=gf(p,i);
+   if x<lo{lo=x;}
+   if x>hi{hi=x;}
+   i=i+3;
+  }
+  sf(o,k,lo);
+  sf(o,k+3,hi);
+  k=k+1;
+ }
+}
+// 1 when every index points at a vertex and every coordinate is usable.
+pub fn vig_sound(v:*const f32,nv:usize,idx:*const u32,ni:usize)->i32{
+ let p:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let mut i:usize=0;
+ while i<ni{
+  if gi(t,i)>=nv{return 0;}
+  i=i+1;
+ }
+ i=0;
+ while i<nv*3{
+  let x:f32=gf(p,i);
+  if !(x<10000000.0f32 && x> -10000000.0f32){return 0;}
+  i=i+1;
+ }
+ 1
+}
+pub fn vig_shift(v:*mut f32,n:usize,x:f32,y:f32,z:f32){
+ let p:usize=@unsafe{v as usize};
+ let mut i:usize=0;
+ while i<n{
+  sf(p,i*3,gf(p,i*3)+x);
+  sf(p,i*3+1,gf(p,i*3+1)+y);
+  sf(p,i*3+2,gf(p,i*3+2)+z);
+  i=i+1;
+ }
+}
+// m: three columns and a translation. In and out may be the same buffer.
+pub fn vig_place(src:*const f32,dst:*mut f32,n:usize,m:*const f32){
+ let p:usize=@unsafe{src as usize};
+ let q:usize=@unsafe{dst as usize};
+ let t:usize=@unsafe{m as usize};
+ let mut i:usize=0;
+ while i<n{
+  let x:f32=gf(p,i*3);
+  let y:f32=gf(p,i*3+1);
+  let z:f32=gf(p,i*3+2);
+  let mut k:usize=0;
+  while k<3{
+   sf(q,i*3+k,gf(t,k)*x+gf(t,3+k)*y+gf(t,6+k)*z+gf(t,9+k));
+   k=k+1;
+  }
+  i=i+1;
+ }
+}
+pub fn vig_rebase(idx:*mut u32,n:usize,base:u32){
+ let t:usize=@unsafe{idx as usize};
+ let mut i:usize=0;
+ while i<n{s32(t,i,g32(t,i)+base);i=i+1;}
+}
+// Rotate the axes: the new first coordinate is the old one number `by`.
+pub fn vig_cycle(v:*mut f32,n:usize,by:usize){
+ let p:usize=@unsafe{v as usize};
+ let mut i:usize=0;
+ while i<n{
+  let at:usize=p+i*12;
+  let x:f32=gf(at,by%3);
+  let y:f32=gf(at,(by+1)%3);
+  let z:f32=gf(at,(by+2)%3);
+  sf(at,0,x);sf(at,1,y);sf(at,2,z);
+  i=i+1;
+ }
+}
+// Rotate by a unit quaternion.
+pub fn vig_spin(v:*mut f32,n:usize,qx:f32,qy:f32,qz:f32,qw:f32){
+ let p:usize=@unsafe{v as usize};
+ let a:f32=qw*qw-(qx*qx+qy*qy+qz*qz);
+ let c:f32=qw*2.0f32;
+ let mut i:usize=0;
+ while i<n{
+  let x:f32=gf(p,i*3);
+  let y:f32=gf(p,i*3+1);
+  let z:f32=gf(p,i*3+2);
+  let b:f32=(x*qx+y*qy+z*qz)*2.0f32;
+  sf(p,i*3,x*a+qx*b+(qy*z-qz*y)*c);
+  sf(p,i*3+1,y*a+qy*b+(qz*x-qx*z)*c);
+  sf(p,i*3+2,z*a+qz*b+(qx*y-qy*x)*c);
+  i=i+1;
+ }
+}
+fn bits(p:usize,i:usize)->usize{
+ if gf(p,i)==0.0f32{return 0;}
+ gi(p,i)
+}
+fn slots2(n:usize)->usize{
+ let mut size:usize=16;
+ while size<n*2{size=size*2;}
+ size
+}
+// Share coincident vertices. ids: new index per corner. keep: first corner that
+// used each new vertex, as an index into v. Returns the number of vertices.
+pub fn vig_weld(v:*const f32,idx:*const u32,n:usize,ids:*mut u32,keep:*mut u32)->usize{
+ let p:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let o:usize=@unsafe{ids as usize};
+ let k:usize=@unsafe{keep as usize};
+ let size:usize=slots2(n);
+ let table:usize=take(size);
+ let mut count:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  let a:usize=gi(t,i);
+  let x:usize=bits(p,a*3);
+  let y:usize=bits(p,a*3+1);
+  let z:usize=bits(p,a*3+2);
+  let mut h:usize=((x*73856093)^(y*19349663)^(z*83492791));
+  h=(h^(h>>17)^(h>>31))%size;
+  let mut id:usize=0;
+  while id==0{
+   let e:usize=gu(table,h);
+   if e==0{
+    s32(k,count,a as u32);
+    count=count+1;
+    su(table,h,count);
+    id=count;
+   }else{
+    let b:usize=gi(k,e-1);
+    if bits(p,b*3)==x && bits(p,b*3+1)==y && bits(p,b*3+2)==z{id=e;}
+    else{h=(h+1)%size;}
+   }
+  }
+  s32(o,i,(id-1) as u32);
+  i=i+1;
+ }
+ give(table);
+ count
+}
+// Append the directions of the largest hull faces that differ from those known.
+pub fn vig_facets(v:*const f32,idx:*const u32,tris:usize,dirs:*mut f32,have:usize,most:usize)->usize{
+ let p:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let d:usize=@unsafe{dirs as usize};
+ let key:usize=take(tris);
+ let ids:usize=take(tris);
+ let normal:usize=take(tris*3);
+ let mut i:usize=0;
+ while i<tris{
+  let a:usize=gi(t,i*3)*3;
+  let b:usize=gi(t,i*3+2)*3;
+  let c:usize=gi(t,i*3+1)*3;
+  let ux:f32=gf(p,b)-gf(p,a);
+  let uy:f32=gf(p,b+1)-gf(p,a+1);
+  let uz:f32=gf(p,b+2)-gf(p,a+2);
+  let vx:f32=gf(p,c)-gf(p,a);
+  let vy:f32=gf(p,c+1)-gf(p,a+1);
+  let vz:f32=gf(p,c+2)-gf(p,a+2);
+  let x:f32=uy*vz-vy*uz;
+  let y:f32=uz*vx-vz*ux;
+  let z:f32=ux*vy-vx*uy;
+  sf(normal,i*3,x);sf(normal,i*3+1,y);sf(normal,i*3+2,z);
+  sf(key,i,-(x*x+y*y+z*z));
+  i=i+1;
+ }
+ arrange(key,ids,tris);
+ let mut count:usize=have;
+ i=0;
+ while i<tris && count<most{
+  let f:usize=gu(ids,i);
+  let size:f32=shape.sqrtf(-gf(key,f));
+  if size>0.0f32{
+   let r:f32=1.0f32/size;
+   let x:f32=gf(normal,f*3)*r;
+   let y:f32=gf(normal,f*3+1)*r;
+   let z:f32=gf(normal,f*3+2)*r;
+   let mut fresh:i32=0;
+   if x*x+y*y+z*z>0.99f32{fresh=1;}
+   let mut k:usize=0;
+   while k<count{
+    if !(x*gf(d,k*3)+y*gf(d,k*3+1)+z*gf(d,k*3+2)<0.997f32){fresh=0;}
+    k=k+1;
+   }
+   if fresh==1{
+    sf(d,count*3,x);sf(d,count*3+1,y);sf(d,count*3+2,z);
+    count=count+1;
+   }
+  }
+  i=i+1;
+ }
+ give(key);give(ids);give(normal);
+ count
+}
+
+// Height of cut candidate i (0..40, 20 in the middle), fitted to the layers.
+// p: target, step, floor, top, first layer, layer, pin depth, gap, last cut.
+// out: shift, height. Returns 0 when a piece would become too thin.
+pub fn vig_station(i:usize,p:*const f64,out:*mut f64)->i32{
+ let a:usize=@unsafe{p as usize};
+ let o:usize=@unsafe{out as usize};
+ let step:f64=gd(a,1);
+ let floor:f64=gd(a,2);
+ let top:f64=gd(a,3);
+ let first:f64=gd(a,4);
+ let h:f64=gd(a,5);
+ let depth:f64=gd(a,6);
+ let gap:f64=gd(a,7);
+ let shift:f64=((i as f64)-20.0f64)*0.024f64;
+ let mut z:f64=gd(a,0)+shift*step;
+ // Fit the pin tips and final surface to the layer schedule.
+ if gd(a,8)!=0.0f64{
+  z=top-first-shape.round((top-z-first)/h)*h;
+ }else{
+  z=floor+first+shape.round((z+depth-floor-first)/h)*h-depth;
+ }
+ let mut rem:f64=shape.fmod(z+depth-floor-first,h);
+ if rem<0.0f64{rem=rem+h;}
+ if rem>0.0001f64 && rem<0.04f64{z=z-rem;}
+ if z-floor<maxd(depth+gap+3.0f64,step*0.45f64){return 0;}
+ if top-z<maxd(depth+gap+1.5f64,step*0.45f64){return 0;}
+ sd(o,0,shift);
+ sd(o,1,z);
+ 1
+}
+// How well a flat cut works here. p: area, hull area, eroded share, overlap with
+// the section above, growth above, loose parts above, shift.
+pub fn vig_flat_score(p:*const f64)->f64{
+ let a:usize=@unsafe{p as usize};
+ let area:f64=gd(a,0);
+ 2.3f64*gd(a,2)+area/gd(a,1)+gd(a,3)*0.6f64-mind(gd(a,4),1.0f64)-absd(gd(a,6))*0.76f64-mind(shape.sqrt(area)/80.0f64,1.0f64)*0.32f64-gd(a,5)*0.11f64
+}
+// The same for a cut that follows a constriction.
+// p: area, eroded share, area below, area above, retained share, shift.
+pub fn vig_neck_score(p:*const f64)->f64{
+ let q:usize=@unsafe{p as usize};
+ let a:f64=gd(q,0);
+ let below:f64=gd(q,2);
+ let above:f64=gd(q,3);
+ let ratio:f64=mind(mind(below,above)/a,1.8f64);
+ let narrow:f64=mind((below+above)/(2.0f64*a),2.0f64);
+ -0.6f64*mind(shape.sqrt(a)/30.0f64,2.0f64)+2.6f64*ratio+1.6f64*narrow+gd(q,1)+gd(q,4)*0.6f64-absd(gd(q,5))*0.42f64
+}
+fn clampd(x:f64,lo:f64,hi:f64)->f64{mind(maxd(x,lo),hi)}
+// Follow concave folds and colour borders around the circumference at height z.
+// Every edge is met twice; the second visit compares both faces. The table holds
+// per edge: both vertices + 1, waiting, slot, normal.
+// p: centre x y, z, range. Returns the number of sectors with a clear fold.
+pub fn vig_folds(v:*const f32,idx:*const u32,tris:usize,paint:*const u8,p:*const f64,rim:*const f64,scores:*mut f64,rise:*mut f64,n:usize)->usize{
+ let vs:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let c:usize=@unsafe{paint as usize};
+ let o:usize=@unsafe{p as usize};
+ let ring:usize=@unsafe{rim as usize};
+ let best:usize=@unsafe{scores as usize};
+ let lift:usize=@unsafe{rise as usize};
+ let cx:f64=gd(o,0);
+ let cy:f64=gd(o,1);
+ let z:f64=gd(o,2);
+ let range:f64=gd(o,3);
+ let mut near:usize=0;
+ let mut i:usize=0;
+ while i<tris{
+  if !(absd((gf(vs,gi(t,i*3)*3+2) as f64)-z)>range+3.0f64){near=near+1;}
+  i=i+1;
+ }
+ let size:usize=slots2(near*3);
+ let table:usize=take(size*7);
+ i=0;
+ while i<tris{
+  if !(absd((gf(vs,gi(t,i*3)*3+2) as f64)-z)>range+3.0f64){
+   let a:usize=gi(t,i*3)*3;
+   let b:usize=gi(t,i*3+1)*3;
+   let d:usize=gi(t,i*3+2)*3;
+   let ax:f64=gf(vs,a) as f64;
+   let ay:f64=gf(vs,a+1) as f64;
+   let az:f64=gf(vs,a+2) as f64;
+   let ux:f64=(gf(vs,b) as f64)-ax;
+   let uy:f64=(gf(vs,b+1) as f64)-ay;
+   let uz:f64=(gf(vs,b+2) as f64)-az;
+   let wx:f64=(gf(vs,d) as f64)-ax;
+   let wy:f64=(gf(vs,d+1) as f64)-ay;
+   let wz:f64=(gf(vs,d+2) as f64)-az;
+   let mut nx:f64=uy*wz-wy*uz;
+   let mut ny:f64=uz*wx-wz*ux;
+   let mut nz:f64=ux*wy-wx*uy;
+   let long:f64=shape.sqrt(nx*nx+ny*ny+nz*nz);
+   if long>0.0f64{let r:f64=1.0f64/long;nx=nx*r;ny=ny*r;nz=nz*r;}
+   let slot:usize=gb(c,i) as usize;
+   let mut j:usize=0;
+   while j<3{
+    let e0:usize=gi(t,i*3+j);
+    let e1:usize=gi(t,i*3+(j+1)%3);
+    let lo:usize=lower(e0,e1)+1;
+    let hi:usize=e0+e1+2-lo;
+    let mut h:usize=lo*73856093^hi*19349663;
+    h=(h^(h>>17))%size;
+    let mut row:usize=table+h*56;
+    let mut hunt:i32=1;
+    while hunt==1{
+     hunt=0;
+     if gu(row,0)!=0{
+      if gu(row,0)!=lo || gu(row,1)!=hi{
+       h=(h+1)%size;
+       row=table+h*56;
+       hunt=1;
+      }
+     }
+    }
+    if gu(row,2)==0{
+     su(row,0,lo);su(row,1,hi);su(row,2,1);su(row,3,slot);
+     sd(row,4,nx);sd(row,5,ny);sd(row,6,nz);
+    }else{
+     su(row,2,0);
+     let qx:f64=gd(row,4);
+     let qy:f64=gd(row,5);
+     let qz:f64=gd(row,6);
+     let sx:f64=gf(vs,e0*3) as f64;
+     let sy:f64=gf(vs,e0*3+1) as f64;
+     let sz:f64=gf(vs,e0*3+2) as f64;
+     let tx:f64=gf(vs,e1*3) as f64;
+     let ty:f64=gf(vs,e1*3+1) as f64;
+     let tz:f64=gf(vs,e1*3+2) as f64;
+     let px:f64=(sx+tx)*0.5f64;
+     let py:f64=(sy+ty)*0.5f64;
+     let pz:f64=(sz+tz)*0.5f64;
+     let dz:f64=pz-z;
+     if !(dz< -0.4f64 || dz>range+0.4f64){
+      let x:f64=px-cx;
+      let y:f64=py-cy;
+      let k:usize=sector(x,y,n);
+      let depth:f64=gd(ring,k)-shape.hypot(x,y);
+      if !(absd(depth)>range+1.0f64){
+       let gx:f64=tx-sx;
+       let gy:f64=ty-sy;
+       let mut gz:f64=tz-sz;
+       let g:f64=shape.sqrt(gx*gx+gy*gy+gz*gz);
+       if g>0.0f64{gz=gz*(1.0f64/g);}else{gz=0.0f64;}
+       let f:usize=gi(t,i*3+(j+2)%3)*3;
+       let side:f64=((gf(vs,f) as f64)-px)*qx+((gf(vs,f+1) as f64)-py)*qy+((gf(vs,f+2) as f64)-pz)*qz;
+       let mut fold:f64=0.0f64;
+       if side>0.0f64{fold=shape.sqrt(maxd(1.0f64-(nx*qx+ny*qy+nz*qz),0.0f64));}
+       if gu(row,3)!=slot{fold=fold+0.55f64;}
+       let score:f64=fold*(1.0f64-absd(gz))+clampd(depth,-2.0f64,2.0f64)*0.035f64;
+       if score>gd(best,k){
+        sd(best,k,score);
+        sd(lift,k,clampd(dz,0.0f64,range));
+       }
+      }
+     }
+    }
+    j=j+1;
+   }
+  }
+  i=i+1;
+ }
+ give(table);
+ let mut clear:usize=0;
+ i=0;
+ while i<n{
+  if gd(best,i)>0.02f64{clear=clear+1;}
+  i=i+1;
+ }
+ clear
+}
+
+// Landmarks of a standing figure from evenly spaced sections. Per section: height,
+// area, width, middle between two legs, two legs seen.
+// out: feet, neck, waist, shoulders, hips. Returns 0 or the first thing missing:
+// 1 legs, 2 neck, 3 shoulders, 4 hips.
+fn lv(p:usize,i:usize,k:usize)->f64{gd(p,i*5+k)}
+pub fn vig_figure(levels:*const f64,out:*mut usize)->i32{
+ let f:usize=@unsafe{levels as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut start:usize=0;
+ let mut hunt:i32=1;
+ while hunt==1{
+  if start==32{return 1;}
+  if lv(f,start,4)!=0.0f64 && lv(f,start+1,4)!=0.0f64 && lv(f,start+2,4)!=0.0f64{hunt=0;}
+  else{start=start+1;}
+ }
+ let mut neck:usize=0;
+ let mut i:usize=55;
+ while i<87{
+  let a:f64=lv(f,i,1);
+  if a>5.0f64 && a*1.45f64<mind(lv(f,i-7,1),lv(f,i+7,1)){
+   if neck==0{neck=i;}
+   else if a<lv(f,neck,1){neck=i;}
+  }
+  i=i+1;
+ }
+ if neck==0{return 2;}
+ let mut waist:usize=neck-30;
+ i=waist;
+ while i<neck-10{
+  if lv(f,i,1)<lv(f,waist,1){waist=i;}
+  i=i+1;
+ }
+ let mut wide:usize=waist+2;
+ i=wide;
+ while i<neck-2{
+  if lv(f,i,2)>=lv(f,wide,2){wide=i;}
+  i=i+1;
+ }
+ if !(lv(f,wide,2)>lv(f,waist,2)*1.12f64 && lv(f,wide,2)>lv(f,neck,2)*1.3f64){return 3;}
+ let stop:usize=lower(waist,49);
+ let mut hips:usize=0;
+ i=start+3;
+ while i<stop && hips==0{
+  if lv(f,i,1)>lv(f,i-1,1)*1.48f64 || lv(f,i,2)>lv(f,i-1,2)*1.38f64{hips=i;}
+  i=i+1;
+ }
+ i=start+3;
+ while i<stop && hips==0{
+  if lv(f,i,4)==0.0f64{hips=i;}
+  i=i+1;
+ }
+ if hips==0{return 4;}
+ su(o,0,start);su(o,1,neck);su(o,2,waist);su(o,3,wide);su(o,4,hips);
+ 0
+}
+fn finite(x:f64)->i32{if x-x==0.0f64{return 1;} 0}
+// Look for a valley in front of the body on one section. front: 21 depths.
+pub fn vig_valley(front:*const f64,w:f64,votes:*mut usize,depth:*mut f64){
+ let f:usize=@unsafe{front as usize};
+ let v:usize=@unsafe{votes as usize};
+ let d:usize=@unsafe{depth as usize};
+ let mut i:usize=5;
+ while i<=10{
+  let x:f64=gd(f,i);
+  if finite(x)==1 && x>=maxd(gd(f,i-1),gd(f,i+1)) && x-maxd(gd(f,i-3),gd(f,i+3))>w*0.009f64{
+   su(v,i,gu(v,i)+1);
+   sd(d,i,gd(d,i)+x);
+  }
+  i=i+1;
+ }
+}

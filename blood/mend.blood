@@ -1,0 +1,865 @@
+
+// ---------------------------------------------------------------------------
+// Mesh repair. Corners share vertices already. Half-edge h runs from corner h to
+// the next corner of its triangle. Untouched faces keep their exact position.
+fn mnext(h:usize)->usize{if h%3==2{return h-2;} h+1}
+fn mprev(h:usize)->usize{if h%3==0{return h+2;} h-1}
+fn mlo(t:usize,h:usize)->usize{lower(gi(t,h),gi(t,mnext(h)))}
+fn mhi(t:usize,h:usize)->usize{let a:usize=gi(t,h);let b:usize=gi(t,mnext(h));if a>b{return a;} b}
+fn mput(t:usize,i:usize,v:usize){s32(t,i,v as u32);}
+// Stable counting sort of `list` by the values in `key`.
+fn mcount(list:usize,n:usize,key:usize,most:usize,spare:usize){
+ let c:usize=take(most+1);
+ let mut i:usize=0;
+ while i<n{let k:usize=gu(key,gu(list,i));su(c,k+1,gu(c,k+1)+1);i=i+1;}
+ i=0;
+ while i<most{su(c,i+1,gu(c,i+1)+gu(c,i));i=i+1;}
+ i=0;
+ while i<n{
+  let e:usize=gu(list,i);
+  let k:usize=gu(key,e);
+  su(spare,gu(c,k),e);su(c,k,gu(c,k)+1);
+  i=i+1;
+ }
+ i=0;
+ while i<n{su(list,i,gu(spare,i));i=i+1;}
+ give(c);
+}
+// Half-edges ordered so that all those of one edge are neighbours.
+fn medges(t:usize,n:usize,nv:usize)->usize{
+ let list:usize=take(n*3);
+ let key:usize=take(n*3);
+ let spare:usize=take(n*3);
+ let mut h:usize=0;
+ while h<n*3{su(list,h,h);su(key,h,mhi(t,h));h=h+1;}
+ mcount(list,n*3,key,nv,spare);
+ h=0;
+ while h<n*3{su(key,h,mlo(t,h));h=h+1;}
+ mcount(list,n*3,key,nv,spare);
+ give(key);give(spare);
+ list
+}
+fn mgroup(t:usize,list:usize,all:usize,at:usize)->usize{
+ let a:usize=mlo(t,gu(list,at));
+ let b:usize=mhi(t,gu(list,at));
+ let mut e:usize=at+1;
+ while e<all{
+  if mlo(t,gu(list,e))==a && mhi(t,gu(list,e))==b{e=e+1;}else{return e;}
+ }
+ e
+}
+// Opposite half-edge plus one, 0 where none is left.
+fn mtwins(t:usize,n:usize,nv:usize,twin:usize)->usize{
+ let list:usize=medges(t,n,nv);
+ fill(twin,n*3);
+ let mut open:usize=0;
+ let mut at:usize=0;
+ while at<n*3{
+  let e:usize=mgroup(t,list,n*3,at);
+  let mut i:usize=at;
+  while i<e{
+   let h:usize=gu(list,i);
+   if gu(twin,h)==0{
+    let mut j:usize=i+1;
+    while j<e{
+     let g:usize=gu(list,j);
+     if gu(twin,g)==0 && gi(t,g)!=gi(t,h){su(twin,h,g+1);su(twin,g,h+1);j=e;}
+     j=j+1;
+    }
+    if gu(twin,h)==0{open=open+1;}
+   }
+   i=i+1;
+  }
+  at=e;
+ }
+ give(list);
+ open
+}
+fn mroot(p:usize,a:usize)->usize{
+ let mut r:usize=a;
+ while gu(p,r)!=r{su(p,r,gu(p,gu(p,r)));r=gu(p,r);}
+ r
+}
+fn mcopy(t:usize,s:usize,from:usize,to:usize){
+ mput(t,to*3,gi(t,from*3));mput(t,to*3+1,gi(t,from*3+1));mput(t,to*3+2,gi(t,from*3+2));
+ mput(s,to,gi(s,from));
+}
+fn mflip(t:usize,i:usize){let a:usize=gi(t,i*3+1);mput(t,i*3+1,gi(t,i*3+2));mput(t,i*3+2,a);}
+fn mslim(t:usize,s:usize,n:usize)->usize{
+ let mut m:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  let a:usize=gi(t,i*3);
+  let b:usize=gi(t,i*3+1);
+  let c:usize=gi(t,i*3+2);
+  if a!=b && b!=c && c!=a{mcopy(t,s,i,m);m=m+1;}
+  i=i+1;
+ }
+ m
+}
+fn mx(p:usize,a:usize,k:usize)->f64{gf(p,a*3+k) as f64}
+// Doubled area vector component k of a triangle.
+fn mcross(p:usize,a:usize,b:usize,c:usize,k:usize)->f64{
+ let i:usize=(k+1)%3;
+ let j:usize=(k+2)%3;
+ (mx(p,b,i)-mx(p,a,i))*(mx(p,c,j)-mx(p,a,j))-(mx(p,b,j)-mx(p,a,j))*(mx(p,c,i)-mx(p,a,i))
+}
+fn marea(p:usize,a:usize,b:usize,c:usize)->f64{
+ let x:f64=mcross(p,a,b,c,0);
+ let y:f64=mcross(p,a,b,c,1);
+ let z:f64=mcross(p,a,b,c,2);
+ shape.sqrt(x*x+y*y+z*z)*0.5f64
+}
+fn mfar(p:usize,a:usize,b:usize)->f64{
+ let x:f64=mx(p,a,0)-mx(p,b,0);
+ let y:f64=mx(p,a,1)-mx(p,b,1);
+ let z:f64=mx(p,a,2)-mx(p,b,2);
+ x*x+y*y+z*z
+}
+fn msift(p:usize,l:usize,first:usize,n:usize){
+ let mut i:usize=first;
+ while i*2+1<n{
+  let mut c:usize=i*2+1;
+  if c+1<n{if gf(p,gu(l,c)*3)<gf(p,gu(l,c+1)*3){c=c+1;}}
+  if !(gf(p,gu(l,i)*3)<gf(p,gu(l,c)*3)){return;}
+  let a:usize=gu(l,i);
+  su(l,i,gu(l,c));su(l,c,a);
+  i=c;
+ }
+}
+// Join open vertices closer than eps. Returns how many went.
+fn mjoin(p:usize,nv:usize,t:usize,n:usize,twin:usize,eps:f64)->usize{
+ let loose:usize=take(nv);
+ let l:usize=take(nv);
+ let mut m:usize=0;
+ let mut h:usize=0;
+ while h<n*3{
+  if gu(twin,h)==0{su(loose,gi(t,h),1);su(loose,gi(t,mnext(h)),1);}
+  h=h+1;
+ }
+ let mut i:usize=0;
+ while i<nv{if gu(loose,i)==1{su(l,m,i);m=m+1;} su(loose,i,i);i=i+1;}
+ i=m/2;
+ while i>0{i=i-1;msift(p,l,i,m);}
+ i=m;
+ while i>1{i=i-1;let a:usize=gu(l,0);su(l,0,gu(l,i));su(l,i,a);msift(p,l,0,i);}
+ let mut gone:usize=0;
+ i=0;
+ while i<m{
+  let a:usize=gu(l,i);
+  let mut j:usize=i+1;
+  while j<m{
+   let b:usize=gu(l,j);
+   if mx(p,b,0)-mx(p,a,0)>eps{j=m;}
+   else if mfar(p,a,b)<=eps*eps{
+    let r:usize=mroot(loose,a);
+    let q:usize=mroot(loose,b);
+    // Points only join the root itself, so a chain cannot creep.
+    if r!=q && mfar(p,r,q)<=eps*eps*4.0f64{su(loose,q,r);gone=gone+1;}
+   }
+   j=j+1;
+  }
+  i=i+1;
+ }
+ h=0;
+ while h<n*3{mput(t,h,mroot(loose,gi(t,h)));h=h+1;}
+ give(loose);give(l);
+ gone
+}
+fn mpick(a:usize,b:usize,c:usize,k:usize)->usize{
+ let lo:usize=lower(a,lower(b,c));
+ let mut hi:usize=a;
+ if b>hi{hi=b;}
+ if c>hi{hi=c;}
+ if k==0{return lo;}
+ if k==2{return hi;}
+ a+b+c-lo-hi
+}
+// Several faces on the same three corners: opposite ones cancel, one may stay.
+fn mtwice(t:usize,s:usize,n:usize,nv:usize)->usize{
+ let list:usize=take(n);
+ let key:usize=take(n);
+ let spare:usize=take(n);
+ let mut i:usize=0;
+ while i<n{su(list,i,i);i=i+1;}
+ let mut k:usize=3;
+ while k>0{
+  k=k-1;
+  i=0;
+  while i<n{su(key,i,mpick(gi(t,i*3),gi(t,i*3+1),gi(t,i*3+2),k));i=i+1;}
+  mcount(list,n,key,nv,spare);
+ }
+ fill(spare,n);
+ let mut at:usize=0;
+ while at<n{
+  let a:usize=gu(list,at);
+  let mut e:usize=at;
+  let mut sum:i64=0;
+  let mut go:i32=1;
+  while go==1{
+   go=0;
+   if e<n{
+    let b:usize=gu(list,e);
+    let mut same:i32=1;
+    k=0;
+    while k<3{
+     if mpick(gi(t,a*3),gi(t,a*3+1),gi(t,a*3+2),k)!=mpick(gi(t,b*3),gi(t,b*3+1),gi(t,b*3+2),k){same=0;}
+     k=k+1;
+    }
+    if same==1{
+     // Even turn: the lowest corner is followed by the middle one.
+     let lo:usize=mpick(gi(t,b*3),gi(t,b*3+1),gi(t,b*3+2),0);
+     let mid:usize=mpick(gi(t,b*3),gi(t,b*3+1),gi(t,b*3+2),1);
+     let mut turn:i64= -1;
+     k=0;
+     while k<3{if gi(t,b*3+k)==lo && gi(t,b*3+(k+1)%3)==mid{turn=1;} k=k+1;}
+     su(key,b,(turn+1) as usize);
+     sum=sum+turn;
+     e=e+1;go=1;
+    }
+   }
+  }
+  if e-at>1{
+   let mut left:i32=0;
+   if sum!=0{left=1;}
+   i=at;
+   while i<e{
+    let b:usize=gu(list,i);
+    let up:i64=(gu(key,b) as i64)-1;
+    if left==1 && up*sum>0{left=0;}else{su(spare,b,1);}
+    i=i+1;
+   }
+  }
+  at=e;
+ }
+ let mut m:usize=0;
+ i=0;
+ while i<n{if gu(spare,i)==0{mcopy(t,s,i,m);m=m+1;} i=i+1;}
+ give(list);give(key);give(spare);
+ m
+}
+// Turn faces so neighbours agree. Each connected sheet keeps the side most of its
+// area already had. Returns the faces turned.
+fn mturn(p:usize,t:usize,n:usize,nv:usize)->usize{
+ let list:usize=medges(t,n,nv);
+ let near:usize=take(n*3);
+ let mut at:usize=0;
+ while at<n*3{
+  let e:usize=mgroup(t,list,n*3,at);
+  if e-at==2{su(near,gu(list,at),gu(list,at+1)+1);su(near,gu(list,at+1),gu(list,at)+1);}
+  at=e;
+ }
+ // 0 new, 1 as given, 2 turned relative to the first face of the sheet.
+ let mark:usize=take(n);
+ let mut turned:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  if gu(mark,i)==0{
+   su(mark,i,1);su(list,0,i);
+   let mut head:usize=0;
+   let mut size:usize=1;
+   let mut keep:f64=0.0f64;
+   let mut turn:f64=0.0f64;
+   while head<size{
+    let f:usize=gu(list,head);
+    let a:f64=marea(p,gi(t,f*3),gi(t,f*3+1),gi(t,f*3+2));
+    if gu(mark,f)==1{keep=keep+a;}else{turn=turn+a;}
+    let mut k:usize=0;
+    while k<3{
+     let o:usize=gu(near,f*3+k);
+     if o>0{
+      let g:usize=(o-1)/3;
+      if gu(mark,g)==0{
+       let mut side:usize=gu(mark,f);
+       if gi(t,o-1)==gi(t,f*3+k){side=3-side;}
+       su(mark,g,side);su(list,size,g);size=size+1;
+      }
+     }
+     k=k+1;
+    }
+    head=head+1;
+   }
+   let mut bad:usize=2;
+   if turn>keep{bad=1;}
+   head=0;
+   while head<size{
+    let f:usize=gu(list,head);
+    if gu(mark,f)==bad{su(near,f*3,n*3+7);turned=turned+1;}
+    head=head+1;
+   }
+  }
+  i=i+1;
+ }
+ i=0;
+ while i<n{if gu(near,i*3)==n*3+7{mflip(t,i);} i=i+1;}
+ give(list);give(near);give(mark);
+ turned
+}
+fn mface(t:usize,s:usize,n:usize,a:usize,b:usize,c:usize,from:usize)->usize{
+ if a==b || b==c || c==a{return n;}
+ mput(t,n*3,a);mput(t,n*3+1,b);mput(t,n*3+2,c);mput(s,n,from);
+ n+1
+}
+// Smallest surface over a ring of up to 160 corners.
+fn msmall(p:usize,t:usize,s:usize,n:usize,ring:usize,from:usize,m:usize)->usize{
+ let cost:usize=take(m*m);
+ let best:usize=take(m*m);
+ let mut gap:usize=2;
+ while gap<m{
+  let mut i:usize=0;
+  while i+gap<m{
+   let j:usize=i+gap;
+   let mut low:f64=1.0e300f64;
+   let mut k:usize=i+1;
+   while k<j{
+    let a:usize=gu(ring,i);
+    let b:usize=gu(ring,k);
+    let c:usize=gu(ring,j);
+    // The tiny second term prefers compact faces on flat holes.
+    let v:f64=gd(cost,i*m+k)+gd(cost,k*m+j)+marea(p,a,b,c)+(mfar(p,a,b)+mfar(p,b,c)+mfar(p,c,a))*0.000001f64;
+    if v<low{low=v;su(best,i*m+j,k);}
+    k=k+1;
+   }
+   sd(cost,i*m+j,low);
+   i=i+1;
+  }
+  gap=gap+1;
+ }
+ let mut out:usize=n;
+ // The cost table is free again: use it as the stack of open spans.
+ let mut top:usize=1;
+ su(cost,0,m-1);
+ while top>0{
+  top=top-1;
+  let i:usize=gu(cost,top)/m;
+  let j:usize=gu(cost,top)%m;
+  if j>i+1{
+   let k:usize=gu(best,i*m+j);
+   out=mface(t,s,out,gu(ring,i),gu(ring,k),gu(ring,j),gu(from,i));
+   su(cost,top,i*m+k);su(cost,top+1,k*m+j);top=top+2;
+  }
+ }
+ give(cost);give(best);
+ out
+}
+// Cut ears from a longer ring, seen along its mean normal.
+fn mears(p:usize,t:usize,s:usize,n:usize,ring:usize,from:usize,count:usize)->usize{
+ let mut m:usize=count;
+ let mut out:usize=n;
+ let mut nx:f64=0.0f64;
+ let mut ny:f64=0.0f64;
+ let mut nz:f64=0.0f64;
+ let mut i:usize=1;
+ while i+1<m{
+  nx=nx+mcross(p,gu(ring,0),gu(ring,i),gu(ring,i+1),0);
+  ny=ny+mcross(p,gu(ring,0),gu(ring,i),gu(ring,i+1),1);
+  nz=nz+mcross(p,gu(ring,0),gu(ring,i),gu(ring,i+1),2);
+  i=i+1;
+ }
+ let mut at:usize=0;
+ while m>2{
+  let mut pick:usize=m;
+  let mut tries:usize=0;
+  while tries<m && pick==m{
+   let j:usize=(at+tries)%m;
+   let a:usize=gu(ring,(j+m-1)%m);
+   let b:usize=gu(ring,j);
+   let c:usize=gu(ring,(j+1)%m);
+   if mside(p,a,b,c,nx,ny,nz)>0.0f64{
+    let mut free:i32=1;
+    let mut k:usize=0;
+    while k<m{
+     let q:usize=gu(ring,k);
+     if q!=a && q!=b && q!=c{
+      if mside(p,a,b,q,nx,ny,nz)>=0.0f64 && mside(p,b,c,q,nx,ny,nz)>=0.0f64 && mside(p,c,a,q,nx,ny,nz)>=0.0f64{free=0;k=m;}
+     }
+     k=k+1;
+    }
+    if free==1{pick=j;}
+   }
+   tries=tries+1;
+  }
+  if pick==m{pick=at%m;}
+  out=mface(t,s,out,gu(ring,(pick+m-1)%m),gu(ring,pick),gu(ring,(pick+1)%m),gu(from,pick));
+  i=pick;
+  while i+1<m{su(ring,i,gu(ring,i+1));su(from,i,gu(from,i+1));i=i+1;}
+  m=m-1;
+  // Move on, so the cuts spread instead of making one fan.
+  at=pick+1;
+  if at>=m{at=0;}
+ }
+ out
+}
+fn mside(p:usize,a:usize,b:usize,c:usize,nx:f64,ny:f64,nz:f64)->f64{
+ mcross(p,a,b,c,0)*nx+mcross(p,a,b,c,1)*ny+mcross(p,a,b,c,2)*nz
+}
+// Close every ring of open half-edges. Walking round a corner finds the next one,
+// and since each has exactly one successor all rings close.
+fn mclose(p:usize,t:usize,s:usize,n:usize,nv:usize,rings:usize)->usize{
+ let twin:usize=take(n*3);
+ let open:usize=mtwins(t,n,nv,twin);
+ let ring:usize=take(open);
+ let from:usize=take(open);
+ let mut out:usize=n;
+ let mut h:usize=0;
+ while h<n*3{
+  if gu(twin,h)==0{
+   let mut m:usize=0;
+   let mut g:usize=h;
+   while gu(twin,g)==0{
+    su(ring,m,gi(t,mnext(g)));su(from,m,gi(s,g/3));m=m+1;
+    su(twin,g,n*3+1);
+    let mut b:usize=mprev(g);
+    while gu(twin,b)>0 && gu(twin,b)<=n*3{b=mprev(gu(twin,b)-1);}
+    g=b;
+   }
+   su(rings,0,gu(rings,0)+1);
+   if m<=160{out=msmall(p,t,s,out,ring,from,m);}else{out=mears(p,t,s,out,ring,from,m);}
+  }
+  h=h+1;
+ }
+ give(twin);give(ring);give(from);
+ out
+}
+// Turn closed shells that are inside out. A void inside another shell stays.
+fn mouter(p:usize,t:usize,n:usize,nv:usize,shells:usize)->usize{
+ let twin:usize=take(n*3);
+ mtwins(t,n,nv,twin);
+ let r:usize=take(n);
+ let vol:usize=take(n);
+ let mut i:usize=0;
+ while i<n{su(r,i,i);i=i+1;}
+ i=0;
+ while i<n*3{
+  if gu(twin,i)>0{su(r,mroot(r,i/3),mroot(r,(gu(twin,i)-1)/3));}
+  i=i+1;
+ }
+ let base:usize=gi(t,0);
+ i=0;
+ while i<n{
+  let a:usize=gi(t,i*3);
+  let v:f64=(mx(p,a,0)-mx(p,base,0))*mcross(p,a,gi(t,i*3+1),gi(t,i*3+2),0)+(mx(p,a,1)-mx(p,base,1))*mcross(p,a,gi(t,i*3+1),gi(t,i*3+2),1)+(mx(p,a,2)-mx(p,base,2))*mcross(p,a,gi(t,i*3+1),gi(t,i*3+2),2);
+  let q:usize=mroot(r,i);
+  sd(vol,q,gd(vol,q)+v);
+  i=i+1;
+ }
+ let mut turned:usize=0;
+ i=0;
+ while i<n{
+  if gu(r,i)==i{
+   su(shells,0,gu(shells,0)+1);
+   if gd(vol,i)<0.0f64{
+    // Crossings of a ray straight up from this shell with all others.
+    let a:usize=gi(t,i*3);
+    let b:usize=gi(t,i*3+1);
+    let c:usize=gi(t,i*3+2);
+    let x:f64=mx(p,a,0)*0.41f64+mx(p,b,0)*0.33f64+mx(p,c,0)*0.26f64;
+    let y:f64=mx(p,a,1)*0.41f64+mx(p,b,1)*0.33f64+mx(p,c,1)*0.26f64;
+    let z:f64=mx(p,a,2)*0.41f64+mx(p,b,2)*0.33f64+mx(p,c,2)*0.26f64;
+    let mut hits:usize=0;
+    let mut j:usize=0;
+    while j<n{
+     if mroot(r,j)!=i{
+      let d:usize=gi(t,j*3);
+      let e:usize=gi(t,j*3+1);
+      let f:usize=gi(t,j*3+2);
+      let s0:f64=(mx(p,e,0)-mx(p,d,0))*(y-mx(p,d,1))-(mx(p,e,1)-mx(p,d,1))*(x-mx(p,d,0));
+      let s1:f64=(mx(p,f,0)-mx(p,e,0))*(y-mx(p,e,1))-(mx(p,f,1)-mx(p,e,1))*(x-mx(p,e,0));
+      let s2:f64=(mx(p,d,0)-mx(p,f,0))*(y-mx(p,f,1))-(mx(p,d,1)-mx(p,f,1))*(x-mx(p,f,0));
+      let sum:f64=s0+s1+s2;
+      let mut inside:i32=0;
+      if s0>=0.0f64 && s1>=0.0f64 && s2>=0.0f64 && sum>0.0f64{inside=1;}
+      if s0<0.0f64 && s1<0.0f64 && s2<0.0f64{inside=1;}
+      if inside==1{if (s1*mx(p,d,2)+s2*mx(p,e,2)+s0*mx(p,f,2))/sum>z{hits=hits+1;}}
+     }
+     j=j+1;
+    }
+    if hits%2==0{su(twin,i,n*3+9);turned=turned+1;}else{su(twin,i,0);}
+   }else{su(twin,i,0);}
+  }
+  i=i+1;
+ }
+ i=0;
+ while i<n{if gu(twin,mroot(r,i))==n*3+9{mflip(t,i);} i=i+1;}
+ give(twin);give(r);give(vol);
+ turned
+}
+// tris has room for 4n faces and `source` for as many numbers: the face each one
+// comes from, or the neighbour of an added one.
+// out: open and crowded edges found, then flat faces, doubled faces, joined
+// vertices, turned faces, rings closed, faces added, shells, shells turned.
+// area: added surface, whole surface.
+pub fn vig_mend(v:*const f32,nv:usize,tris:*mut u32,n0:usize,source:*mut u32,eps:f64,out:*mut usize,area:*mut f64)->usize{
+ let p:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{tris as usize};
+ let s:usize=@unsafe{source as usize};
+ let o:usize=@unsafe{out as usize};
+ let ar:usize=@unsafe{area as usize};
+ let mut n:usize=mslim(t,s,n0);
+ su(o,2,n0-n);
+ if n==0{return 0;}
+ let list:usize=medges(t,n,nv);
+ let mut at:usize=0;
+ while at<n*3{
+  let e:usize=mgroup(t,list,n*3,at);
+  if e-at==1{su(o,0,gu(o,0)+1);}
+  if e-at>2{su(o,1,gu(o,1)+1);}
+  at=e;
+ }
+ give(list);
+ let twin:usize=take(n*3);
+ if mtwins(t,n,nv,twin)>0{su(o,4,mjoin(p,nv,t,n,twin,eps));}
+ give(twin);
+ let mut m:usize=mslim(t,s,n);
+ su(o,2,gu(o,2)+n-m);
+ if m==0{return 0;}
+ n=mtwice(t,s,m,nv);
+ su(o,3,m-n);
+ if n==0{return 0;}
+ su(o,5,mturn(p,t,n,nv));
+ m=mclose(p,t,s,n,nv,o+6*8);
+ su(o,7,m-n);
+ let mut i:usize=0;
+ while i<m{
+  let a:f64=marea(p,gi(t,i*3),gi(t,i*3+1),gi(t,i*3+2));
+  if i>=n{sd(ar,0,gd(ar,0)+a);}
+  sd(ar,1,gd(ar,1)+a);
+  i=i+1;
+ }
+ su(o,9,mouter(p,t,m,nv,o+8*8));
+ m
+}
+
+// ---------------------------------------------------------------------------
+// Rebuilding from a grid, for meshes whose sheets do not enclose anything. A
+// ball of radius `reach` rolls over the outside; what it cannot enter is solid.
+// Everything here is measured in grid steps.
+bridge "C" crust {
+ fn floor(x:f64)->f64;
+ fn ceil(x:f64)->f64;
+}
+fn mfrom(x:f64)->usize{if x<=0.0f64{return 0;} crust.ceil(x) as usize}
+fn mupto(x:f64,n:usize)->usize{
+ if x<0.0f64{return 0;}
+ let i:usize=(crust.floor(x) as usize)+1;
+ if i>n{return n;}
+ i
+}
+fn mdot(a:usize,b:usize)->f64{gd(a,0)*gd(b,0)+gd(a,1)*gd(b,1)+gd(a,2)*gd(b,2)}
+// Squared distance from q to a triangle: corner a, sides u and w.
+fn mreach(q:usize,a:usize,u:usize,w:usize,g:usize)->f64{
+ let mut k:usize=0;
+ while k<3{sd(g,k,gd(q,k)-gd(a,k));k=k+1;}
+ let uu:f64=mdot(u,u);
+ let uw:f64=mdot(u,w);
+ let ww:f64=mdot(w,w);
+ let gu0:f64=mdot(g,u);
+ let gw0:f64=mdot(g,w);
+ let gg:f64=mdot(g,g);
+ let det:f64=uu*ww-uw*uw;
+ let s:f64=gu0*ww-gw0*uw;
+ let t:f64=gw0*uu-gu0*uw;
+ if det>0.000000000001f64 && s>=0.0f64 && t>=0.0f64 && s+t<=det{
+  let x:f64=s/det;
+  let y:f64=t/det;
+  return maxd(0.0f64,gg-x*gu0-y*gw0);
+ }
+ // Nearest of the three sides.
+ let mut x:f64=0.0f64;
+ if uu>0.0f64{x=mind(1.0f64,maxd(0.0f64,gu0/uu));}
+ let mut best:f64=gg-2.0f64*x*gu0+x*x*uu;
+ x=0.0f64;
+ if ww>0.0f64{x=mind(1.0f64,maxd(0.0f64,gw0/ww));}
+ best=mind(best,gg-2.0f64*x*gw0+x*x*ww);
+ let ee:f64=uu-2.0f64*uw+ww;
+ let ge:f64=gw0-gu0-uw+uu;
+ x=0.0f64;
+ if ee>0.0f64{x=mind(1.0f64,maxd(0.0f64,ge/ee));}
+ best=mind(best,gg-2.0f64*gu0+uu-2.0f64*x*ge+x*x*ee);
+ maxd(0.0f64,best)
+}
+fn msplat(d:usize,near:usize,nx:usize,ny:usize,nz:usize,work:usize,id:usize,band:f64){
+ let q:usize=work;
+ let a:usize=work+24;
+ let u:usize=work+48;
+ let w:usize=work+72;
+ let g:usize=work+96;
+ let n:usize=work+120;
+ let mut k:usize=0;
+ while k<3{
+  let i:usize=(k+1)%3;
+  let j:usize=(k+2)%3;
+  sd(n,k,gd(u,i)*gd(w,j)-gd(u,j)*gd(w,i));
+  k=k+1;
+ }
+ let len:f64=shape.sqrt(mdot(n,n));
+ let mut c:usize=0;
+ if absd(gd(n,1))>absd(gd(n,c)){c=1;}
+ if absd(gd(n,2))>absd(gd(n,c)){c=2;}
+ let i:usize=(c+1)%3;
+ let j:usize=(c+2)%3;
+ let dims:usize=work+144;
+ su(dims,0,nx);su(dims,1,ny);su(dims,2,nz);
+ let li:f64=gd(a,i)+mind(0.0f64,mind(gd(u,i),gd(w,i)))-band;
+ let hi:f64=gd(a,i)+maxd(0.0f64,maxd(gd(u,i),gd(w,i)))+band;
+ let lj:f64=gd(a,j)+mind(0.0f64,mind(gd(u,j),gd(w,j)))-band;
+ let hj:f64=gd(a,j)+maxd(0.0f64,maxd(gd(u,j),gd(w,j)))+band;
+ let lc:f64=gd(a,c)+mind(0.0f64,mind(gd(u,c),gd(w,c)))-band;
+ let hc:f64=gd(a,c)+maxd(0.0f64,maxd(gd(u,c),gd(w,c)))+band;
+ let mut x:usize=mfrom(li);
+ while x<mupto(hi,gu(dims,i)){
+  sd(q,i,x as f64);
+  let mut y:usize=mfrom(lj);
+  while y<mupto(hj,gu(dims,j)){
+   sd(q,j,y as f64);
+   // Only the slab around the plane of the triangle can be close enough.
+   let mut from:f64=lc;
+   let mut to:f64=hc;
+   if len>0.000001f64{
+    let mid:f64=gd(a,c)-(gd(n,i)*((x as f64)-gd(a,i))+gd(n,j)*((y as f64)-gd(a,j)))/gd(n,c);
+    let half:f64=band*len/absd(gd(n,c));
+    from=maxd(from,mid-half);
+    to=mind(to,mid+half);
+   }
+   let mut z:usize=mfrom(from);
+   while z<mupto(to,gu(dims,c)){
+    sd(q,c,z as f64);
+    let r:f64=mreach(q,a,u,w,g);
+    if r<band*band{
+     let at:usize=((gd(q,2) as usize)*ny+(gd(q,1) as usize))*nx+(gd(q,0) as usize);
+     let v:f32=shape.sqrt(r) as f32;
+     if v<gf(d,at){sf(d,at,v);s32(near,at,id as u32);}
+    }
+    z=z+1;
+   }
+   y=y+1;
+  }
+  x=x+1;
+ }
+}
+fn mstep(at:usize,k:usize,nx:usize,ny:usize)->usize{
+ if k==0{return at-1;}
+ if k==1{return at+1;}
+ if k==2{return at-nx;}
+ if k==3{return at+nx;}
+ if k==4{return at-nx*ny;}
+ at+nx*ny
+}
+// v is in grid steps and keeps reach+3 clear of every side. field: above zero
+// inside, the surface pushed out by grow. near: closest triangle, or all ones.
+pub fn vig_crust(v:*const f32,idx:*const u32,tris:usize,nx:usize,ny:usize,nz:usize,reach:f64,grow:f64,field:*mut f32,near:*mut u32){
+ let p:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let f:usize=@unsafe{field as usize};
+ let m:usize=@unsafe{near as usize};
+ let all:usize=nx*ny*nz;
+ // Two numbers of 32 bits in each word: distance, then the flood stack.
+ let d:usize=take(all/2+1);
+ let stack:usize=take(all/2+1);
+ let work:usize=take(24);
+ let far:f32=1000000.0f32;
+ let mut i:usize=0;
+ while i<all{sf(d,i,far);sf(f,i,far);s32(m,i,4294967295u32);i=i+1;}
+ i=0;
+ while i<tris{
+  let a:usize=gi(t,i*3);
+  let mut k:usize=0;
+  while k<3{
+   sd(work+24,k,mx(p,a,k));
+   sd(work+48,k,mx(p,gi(t,i*3+1),k)-mx(p,a,k));
+   sd(work+72,k,mx(p,gi(t,i*3+2),k)-mx(p,a,k));
+   k=k+1;
+  }
+  msplat(d,m,nx,ny,nz,work,i,reach+1.5f64);
+  i=i+1;
+ }
+ let r:f32=reach as f32;
+ // The outer layer of cells is a wall for the flood, so no step leaves the grid.
+ let mut z:usize=0;
+ while z<nz{
+  let mut y:usize=0;
+  while y<ny{
+   let mut x:usize=0;
+   while x<nx{
+    if x==0 || y==0 || z==0 || x+1==nx || y+1==ny || z+1==nz{sf(f,(z*ny+y)*nx+x,-1.0f32);}
+    x=x+1;
+   }
+   y=y+1;
+  }
+  z=z+1;
+ }
+ let first:usize=(ny+1)*nx+1;
+ sf(f,first,-1.0f32);
+ s32(stack,0,first as u32);
+ let mut top:usize=1;
+ while top>0{
+  top=top-1;
+  let at:usize=gi(stack,top);
+  let mut k:usize=0;
+  while k<6{
+   let b:usize=mstep(at,k,nx,ny);
+   if gf(f,b)>0.0f32 && gf(d,b)>r{sf(f,b,-1.0f32);s32(stack,top,b as u32);top=top+1;}
+   k=k+1;
+  }
+ }
+ // Distance back from the skin of the flooded space.
+ let span:f64=reach-grow+1.5f64;
+ z=1;
+ while z+1<nz{
+  let mut y:usize=1;
+  while y+1<ny{
+   let mut x:usize=1;
+   while x+1<nx{
+    let at:usize=(z*ny+y)*nx+x;
+    if gf(f,at)<0.0f32{
+     let mut k:usize=0;
+     while k<6{
+      let b:usize=mstep(at,k,nx,ny);
+      if gf(d,b)<=r && gf(f,b)>=0.0f32{
+       let mut e:f64=(gf(d,at)-r) as f64;
+       let step:f64=(gf(d,at)-gf(d,b)) as f64;
+       if step<1.5f64{e=e/step;}else{e=0.5f64;}
+       let mut qx:f64=x as f64;
+       let mut qy:f64=y as f64;
+       let mut qz:f64=z as f64;
+       if k==0{qx=qx-e;}
+       if k==1{qx=qx+e;}
+       if k==2{qy=qy-e;}
+       if k==3{qy=qy+e;}
+       if k==4{qz=qz-e;}
+       if k==5{qz=qz+e;}
+       let mut c:usize=mfrom(qz-span);
+       while c<mupto(qz+span,nz){
+        let mut b1:usize=mfrom(qy-span);
+        while b1<mupto(qy+span,ny){
+         let row:f64=((c as f64)-qz)*((c as f64)-qz)+((b1 as f64)-qy)*((b1 as f64)-qy);
+         let mut a:usize=mfrom(qx-span);
+         while a<mupto(qx+span,nx){
+          let o:usize=(c*ny+b1)*nx+a;
+          let s:f32=(row+((a as f64)-qx)*((a as f64)-qx)) as f32;
+          if s<gf(f,o){sf(f,o,s);}
+          a=a+1;
+         }
+         b1=b1+1;
+        }
+        c=c+1;
+       }
+      }
+      k=k+1;
+     }
+    }
+    x=x+1;
+   }
+   y=y+1;
+  }
+  z=z+1;
+ }
+ // Squared distances become the field. Flooded cells still hold -1.
+ let back:f64=reach-grow;
+ i=0;
+ while i<all{
+  let e:f64=gf(f,i) as f64;
+  if e<0.0f64{sf(f,i,(0.0f64-back) as f32);}
+  else{sf(f,i,mind(2.0f64,shape.sqrt(e)-back) as f32);}
+  i=i+1;
+ }
+ give(d);give(stack);give(work);
+}
+fn mcorner(at:usize,c:usize,nx:usize,ny:usize)->usize{
+ at+c%2+((c/2)%2)*nx+(c/4)*nx*ny
+}
+// Where the surface cuts the grid line between two corners of a cell.
+fn mcut(f:usize,at:usize,nx:usize,ny:usize,c0:usize,c1:usize,o:usize,n:usize){
+ let mut a:usize=c0;
+ let mut b:usize=c1;
+ if a>b{a=c1;b=c0;}
+ let p:usize=mcorner(at,a,nx,ny);
+ let q:usize=mcorner(at,b,nx,ny);
+ let fa:f64=gf(f,p) as f64;
+ let fb:f64=gf(f,q) as f64;
+ // Kept off the corners, so points of different grid lines never meet.
+ let e:f64=mind(0.98f64,maxd(0.02f64,fa/(fa-fb)));
+ let way:usize=b-a;
+ sf(o,n*3,(((p%nx) as f64)+e*((way%2) as f64)) as f32);
+ sf(o,n*3+1,((((p/nx)%ny) as f64)+e*(((way/2)%2) as f64)) as f32);
+ sf(o,n*3+2,(((p/(nx*ny)) as f64)+e*((way/4) as f64)) as f32);
+}
+// Closed surface of the field through six tetrahedra per cell. Three corners per
+// triangle go to out while it has room; returns the corners needed.
+pub fn vig_tets(field:*const f32,nx:usize,ny:usize,nz:usize,out:*mut f32,cap:usize)->usize{
+ let f:usize=@unsafe{field as usize};
+ let o:usize=@unsafe{out as usize};
+ let c:usize=take(4);
+ let mut n:usize=0;
+ let mut at:usize=0;
+ while at<nx*ny*(nz-1){
+  if at%nx+1<nx && (at/nx)%ny+1<ny{
+   let mut inside:usize=0;
+   let mut k:usize=0;
+   while k<8{if gf(f,mcorner(at,k,nx,ny))>0.0f32{inside=inside+1;} k=k+1;}
+   if inside>0 && inside<8{
+    let mut tet:usize=0;
+    while tet<6{
+     let a:usize=tet/2;
+     let mut b:usize=(a+1)%3;
+     if tet%2==1{b=(a+2)%3;}
+     let ba:usize=1<<a;
+     let bb:usize=1<<b;
+     su(c,0,0);su(c,1,ba);
+     // Swapping two corners keeps every tetrahedron right-handed.
+     if tet%2==0{su(c,2,ba+bb);su(c,3,7);}else{su(c,2,7);su(c,3,ba+bb);}
+     let mut set:usize=0;
+     let mut count:usize=0;
+     k=0;
+     while k<4{if gf(f,mcorner(at,gu(c,k),nx,ny))>0.0f32{set=set+(1<<k);count=count+1;} k=k+1;}
+     let mut size:usize=0;
+     if count==1 || count==3{size=3;}
+     if count==2{size=6;}
+     if size>0 && n+size<=cap{
+      if count==2{
+       let mut i0:usize=0;
+       let mut i1:usize=1;
+       let mut i2:usize=2;
+       let mut i3:usize=3;
+       if set==5{i1=2;i2=3;i3=1;}
+       if set==9{i1=3;i2=1;i3=2;}
+       if set==6{i0=1;i1=2;i2=0;i3=3;}
+       if set==10{i0=1;i1=3;i2=2;i3=0;}
+       if set==12{i0=2;i1=3;i2=0;i3=1;}
+       mcut(f,at,nx,ny,gu(c,i0),gu(c,i2),o,n);
+       mcut(f,at,nx,ny,gu(c,i0),gu(c,i3),o,n+1);
+       mcut(f,at,nx,ny,gu(c,i1),gu(c,i3),o,n+2);
+       mcut(f,at,nx,ny,gu(c,i0),gu(c,i2),o,n+3);
+       mcut(f,at,nx,ny,gu(c,i1),gu(c,i3),o,n+4);
+       mcut(f,at,nx,ny,gu(c,i1),gu(c,i2),o,n+5);
+      }else{
+       let mut lone:usize=set;
+       if count==3{lone=15-set;}
+       let mut j0:usize=0;
+       if lone==2{j0=1;}
+       if lone==4{j0=2;}
+       if lone==8{j0=3;}
+       // Even orders 0123, 1032, 2301, 3210.
+       let j1:usize=j0^1;
+       let j2:usize=j0^2;
+       let j3:usize=j0^3;
+       mcut(f,at,nx,ny,gu(c,j0),gu(c,j1),o,n);
+       if count==1{
+        mcut(f,at,nx,ny,gu(c,j0),gu(c,j2),o,n+1);
+        mcut(f,at,nx,ny,gu(c,j0),gu(c,j3),o,n+2);
+       }else{
+        mcut(f,at,nx,ny,gu(c,j0),gu(c,j3),o,n+1);
+        mcut(f,at,nx,ny,gu(c,j0),gu(c,j2),o,n+2);
+       }
+      }
+     }
+     n=n+size;
+     tet=tet+1;
+    }
+   }
+  }
+  at=at+1;
+ }
+ give(c);
+ n
+}

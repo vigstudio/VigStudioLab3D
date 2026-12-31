@@ -1,0 +1,482 @@
+[
+ {
+  "id": "nasa-01",
+  "title": "Tiểu hành tinh Bennu",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Asteroid%20101955%20Bennu/Asteroid%20101955%20Bennu.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Asteroid%20101955%20Bennu/Asteroid%20101955%20Bennu.stl",
+  "bytes": 2457684,
+  "size": [
+   0.55,
+   0.57,
+   0.55
+  ],
+  "faces": 49152
+ },
+ {
+  "id": "nasa-02",
+  "title": "Tiểu hành tinh Kleopatra",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Asteroid%20216%20Kleopatra/Asteroid%20216%20Kleopatra.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Asteroid%20216%20Kleopatra/Asteroid%20216%20Kleopatra.stl",
+  "bytes": 204684,
+  "size": [
+   9.74,
+   3.66,
+   4.2
+  ],
+  "faces": 4092
+ },
+ {
+  "id": "nasa-03",
+  "title": "Tiểu hành tinh Geographos",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Asteroid%201620%20Geographos/Asteroid%201620%20Geographos.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Asteroid%201620%20Geographos/Asteroid%201620%20Geographos.stl",
+  "bytes": 819084,
+  "size": [
+   5.11,
+   2.41,
+   2
+  ],
+  "faces": 16380
+ },
+ {
+  "id": "nasa-04",
+  "title": "Địa hình nơi Curiosity hạ cánh",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Curiosity%20Landing%20Site/Curiosity%20Landing%20Site.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Curiosity%20Landing%20Site/Curiosity%20Landing%20Site.stl",
+  "bytes": 2756784,
+  "size": [
+   761.3,
+   558.02,
+   40.75
+  ],
+  "faces": 55134
+ },
+ {
+  "id": "nasa-05",
+  "title": "Địa hình nơi Opportunity hạ cánh",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Opportunity%20Landing%20Site/Opportunity%20Landing%20Site.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Opportunity%20Landing%20Site/Opportunity%20Landing%20Site.stl",
+  "bytes": 2756784,
+  "size": [
+   762.41,
+   558.83,
+   25.47
+  ],
+  "faces": 55134
+ },
+ {
+  "id": "nasa-06",
+  "title": "Đầu dò Galileo",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Galileo/Galileo%20probe.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Galileo/Galileo%20probe.stl",
+  "bytes": 37884,
+  "size": [
+   1.45,
+   1.45,
+   0.88
+  ],
+  "faces": 756
+ },
+ {
+  "id": "nasa-07",
+  "title": "Galileo thu gọn",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Galileo/Galileo%20stowed.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Galileo/Galileo%20stowed.stl",
+  "bytes": 830534,
+  "size": [
+   7.45,
+   12.79,
+   6.77
+  ],
+  "faces": 16609
+ },
+ {
+  "id": "nasa-08",
+  "title": "Vệ tinh Landsat 9",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Landsat%209/Landsat%209.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Landsat%209/Landsat%209.stl",
+  "bytes": 1346584,
+  "size": [
+   123.9,
+   81.42,
+   24.3
+  ],
+  "faces": 26930
+ },
+ {
+  "id": "nasa-09",
+  "title": "Khoang tàu Orion",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Orion%20Capsule/Orion%20Capsule%20%28no%20fbc%29.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Orion%20Capsule/Orion%20Capsule%20%28no%20fbc%29.stl",
+  "bytes": 2586884,
+  "size": [
+   16.31,
+   10.63,
+   16.3
+  ],
+  "faces": 51736
+ },
+ {
+  "id": "nasa-10",
+  "title": "Giá đỡ Orion",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Orion%20Capsule/Orion%20Capsule%20%28stand%29.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Orion%20Capsule/Orion%20Capsule%20%28stand%29.stl",
+  "bytes": 1481884,
+  "size": [
+   10.94,
+   6.08,
+   10.01
+  ],
+  "faces": 29636
+ },
+ {
+  "id": "nasa-11",
+  "title": "Mẫu kiểm tra chế tạo",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Fablab/FabLab%20manufacturing%20artifact.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Fablab/FabLab%20manufacturing%20artifact.stl",
+  "bytes": 294584,
+  "size": [
+   179.61,
+   179.61,
+   36.86
+  ],
+  "faces": 5890
+ },
+ {
+  "id": "nasa-12",
+  "title": "Đế kính thiên văn Chandra",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Chandra%20X-ray%20Observatory/Chandra%20base.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Chandra%20X-ray%20Observatory/Chandra%20base.stl",
+  "bytes": 466084,
+  "size": [
+   36.05,
+   38.27,
+   21
+  ],
+  "faces": 9320
+ },
+ {
+  "id": "nasa-13",
+  "title": "Tiểu hành tinh Toutatis",
+  "source": "NASA",
+  "license": "Hướng dẫn sử dụng NASA",
+  "link": "https://github.com/nasa/NASA-3D-Resources/blob/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Asteroid%204179%20Toutatis/Asteroid%204179%20Toutatis.stl",
+  "url": "https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Printing/Asteroid%204179%20Toutatis/Asteroid%204179%20Toutatis.stl",
+  "bytes": 639884,
+  "size": [
+   2.29,
+   4.6,
+   1.92
+  ],
+  "faces": 12796
+ },
+ {
+  "id": "prusa-14",
+  "title": "Núm xoay màn hình LCD",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/LCD-knob.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/LCD-knob.stl",
+  "bytes": 231584,
+  "size": [
+   31.3,
+   36.14,
+   8
+  ],
+  "faces": 4630
+ },
+ {
+  "id": "prusa-15",
+  "title": "Giá giữ dây",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/cable-holder.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/cable-holder.stl",
+  "bytes": 239745,
+  "size": [
+   10,
+   17.91,
+   39.5
+  ],
+  "faces": 1412
+ },
+ {
+  "id": "prusa-16",
+  "title": "Kẹp dây đầu đùn",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/Extruder-cable-clip.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/Extruder-cable-clip.stl",
+  "bytes": 139975,
+  "size": [
+   12.9,
+   26.85,
+   13.5
+  ],
+  "faces": 874
+ },
+ {
+  "id": "prusa-17",
+  "title": "Kẹp dây bàn nhiệt",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/Heatbed-cable-clip.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/Heatbed-cable-clip.stl",
+  "bytes": 249153,
+  "size": [
+   26,
+   17,
+   12.93
+  ],
+  "faces": 1408
+ },
+ {
+  "id": "prusa-18",
+  "title": "Giá đỡ cuộn nhựa",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/Spool-holder.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/Spool-holder.stl",
+  "bytes": 516084,
+  "size": [
+   72.27,
+   192.64,
+   120.6
+  ],
+  "faces": 10320
+ },
+ {
+  "id": "prusa-19",
+  "title": "Ống hướng gió",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/fan-shroud.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/fan-shroud.stl",
+  "bytes": 629484,
+  "size": [
+   43.3,
+   27.63,
+   19.9
+  ],
+  "faces": 12588
+ },
+ {
+  "id": "prusa-20",
+  "title": "Bộ căng đai trục Y",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/y-belt-tensioner.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/y-belt-tensioner.stl",
+  "bytes": 118384,
+  "size": [
+   27.5,
+   26.44,
+   18
+  ],
+  "faces": 2366
+ },
+ {
+  "id": "prusa-21",
+  "title": "Nắp vít trục Z",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/z-screw-cover.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/z-screw-cover.stl",
+  "bytes": 824311,
+  "size": [
+   16,
+   16,
+   5
+  ],
+  "faces": 4382
+ },
+ {
+  "id": "prusa-22",
+  "title": "Cửa hộp mạch Einsy",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/Einsy-doors.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/Einsy-doors.stl",
+  "bytes": 382746,
+  "size": [
+   105.5,
+   91.98,
+   16
+  ],
+  "faces": 2416
+ },
+ {
+  "id": "prusa-23",
+  "title": "Chân đỡ LCD",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/lcd-supports.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/lcd-supports.stl",
+  "bytes": 296532,
+  "size": [
+   68.38,
+   95.34,
+   20
+  ],
+  "faces": 1744
+ },
+ {
+  "id": "prusa-24",
+  "title": "Giá giữ thanh trượt Y",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/y-rod-holder.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/y-rod-holder.stl",
+  "bytes": 280484,
+  "size": [
+   27.95,
+   17.37,
+   10
+  ],
+  "faces": 5608
+ },
+ {
+  "id": "prusa-25",
+  "title": "Khung Raspberry Pi Zero",
+  "source": "Prusa",
+  "license": "GPL v2",
+  "link": "https://github.com/prusa3d/Original-Prusa-i3/blob/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/rpi-zero-frame.stl",
+  "url": "https://raw.githubusercontent.com/prusa3d/Original-Prusa-i3/529e5ad6892ce3b25015b7cca7f0481b8335a76c/Printed-Parts/STL/rpi-zero-frame.stl",
+  "bytes": 560531,
+  "size": [
+   64,
+   32,
+   6
+  ],
+  "faces": 3290
+ },
+ {
+  "id": "rainnworks-26",
+  "title": "Đầu tạo nếp",
+  "source": "RainnWorks",
+  "license": "CC BY-NC-SA 4.0",
+  "link": "https://github.com/RainnWorks/3dmodels/blob/e4e30a40583bd40f77e76b6bba513ec3f538545f/ruffle-nozzle/export/nozzle.stl",
+  "url": "https://raw.githubusercontent.com/RainnWorks/3dmodels/e4e30a40583bd40f77e76b6bba513ec3f538545f/ruffle-nozzle/export/nozzle.stl",
+  "bytes": 197884,
+  "size": [
+   25.8,
+   25.8,
+   47.45
+  ],
+  "faces": 3956
+ },
+ {
+  "id": "rainnworks-27",
+  "title": "Vòng giữ đầu tạo nếp",
+  "source": "RainnWorks",
+  "license": "CC BY-NC-SA 4.0",
+  "link": "https://github.com/RainnWorks/3dmodels/blob/e4e30a40583bd40f77e76b6bba513ec3f538545f/ruffle-nozzle/export/ring.stl",
+  "url": "https://raw.githubusercontent.com/RainnWorks/3dmodels/e4e30a40583bd40f77e76b6bba513ec3f538545f/ruffle-nozzle/export/ring.stl",
+  "bytes": 2308084,
+  "size": [
+   36.4,
+   36.4,
+   12.5
+  ],
+  "faces": 46160
+ },
+ {
+  "id": "rainnworks-28",
+  "title": "Đế hộp điện tử",
+  "source": "RainnWorks",
+  "license": "CC BY-NC-SA 4.0",
+  "link": "https://github.com/RainnWorks/3dmodels/blob/e4e30a40583bd40f77e76b6bba513ec3f538545f/xiao-wio-velux-bridge/export/base.stl",
+  "url": "https://raw.githubusercontent.com/RainnWorks/3dmodels/e4e30a40583bd40f77e76b6bba513ec3f538545f/xiao-wio-velux-bridge/export/base.stl",
+  "bytes": 708150,
+  "size": [
+   31,
+   46,
+   24
+  ],
+  "faces": 3048
+ },
+ {
+  "id": "rainnworks-29",
+  "title": "Nắp hộp điện tử",
+  "source": "RainnWorks",
+  "license": "CC BY-NC-SA 4.0",
+  "link": "https://github.com/RainnWorks/3dmodels/blob/e4e30a40583bd40f77e76b6bba513ec3f538545f/xiao-wio-velux-bridge/export/lid.stl",
+  "url": "https://raw.githubusercontent.com/RainnWorks/3dmodels/e4e30a40583bd40f77e76b6bba513ec3f538545f/xiao-wio-velux-bridge/export/lid.stl",
+  "bytes": 209136,
+  "size": [
+   31,
+   46,
+   9.5
+  ],
+  "faces": 1036
+ },
+ {
+  "id": "rainnworks-30",
+  "title": "Mẫu thử độ khít hộp",
+  "source": "RainnWorks",
+  "license": "CC BY-NC-SA 4.0",
+  "link": "https://github.com/RainnWorks/3dmodels/blob/e4e30a40583bd40f77e76b6bba513ec3f538545f/xiao-wio-velux-bridge/export/fit_test.stl",
+  "url": "https://raw.githubusercontent.com/RainnWorks/3dmodels/e4e30a40583bd40f77e76b6bba513ec3f538545f/xiao-wio-velux-bridge/export/fit_test.stl",
+  "bytes": 361430,
+  "size": [
+   23.9,
+   28.6,
+   11.9
+  ],
+  "faces": 1644
+ },
+ {
+  "id": "rainnworks-31",
+  "title": "Chìa vặn khớp ống",
+  "source": "RainnWorks",
+  "license": "CC BY-NC-SA 4.0",
+  "link": "https://github.com/RainnWorks/3dmodels/blob/e4e30a40583bd40f77e76b6bba513ec3f538545f/door-to-ac-hose/export/spanner.stl",
+  "url": "https://raw.githubusercontent.com/RainnWorks/3dmodels/e4e30a40583bd40f77e76b6bba513ec3f538545f/door-to-ac-hose/export/spanner.stl",
+  "bytes": 307511,
+  "size": [
+   186.05,
+   244.02,
+   15
+  ],
+  "faces": 1322
+ },
+ {
+  "id": "rainnworks-32",
+  "title": "Nắp khớp ống",
+  "source": "RainnWorks",
+  "license": "CC BY-NC-SA 4.0",
+  "link": "https://github.com/RainnWorks/3dmodels/blob/e4e30a40583bd40f77e76b6bba513ec3f538545f/door-to-ac-hose/export/cap.stl",
+  "url": "https://raw.githubusercontent.com/RainnWorks/3dmodels/e4e30a40583bd40f77e76b6bba513ec3f538545f/door-to-ac-hose/export/cap.stl",
+  "bytes": 2780083,
+  "size": [
+   115,
+   115,
+   32
+  ],
+  "faces": 9772
+ }
+]

@@ -1,0 +1,485 @@
+
+// ---------------------------------------------------------------------------
+// Contour stitching and tree routing. Integer coordinates are micrometres.
+bridge "C" route {
+ fn malloc(bytes:usize)->*mut u8;
+ fn free(p:*mut u8);
+ fn floorf(x:f32)->f32;
+ fn roundf(x:f32)->f32;
+ fn sqrtf(x:f32)->f32;
+ fn hypotf(x:f32,y:f32)->f32;
+}
+fn gl(p:usize,i:usize)->i64{
+ let q:*const i64=@unsafe{(p+i*8) as *const i64};
+ @unsafe{*q}
+}
+fn sl(p:usize,i:usize,v:i64){
+ let q:*mut i64=@unsafe{(p+i*8) as *mut i64};
+ @unsafe{*q=v;}
+}
+fn take(n:usize)->usize{
+ let p:*mut u8=route.malloc(n*8+8);
+ let a:usize=@unsafe{p as usize};
+ fill(a,n);
+ a
+}
+fn give(p:usize){
+ let q:*mut u8=@unsafe{p as *mut u8};
+ route.free(q);
+}
+// Work area for n edges, in words. At most n more edges close small gaps.
+//  0 ends(4) | 8n end nodes | 12n next link | 16n x | 18n y | 20n head
+//  22n tail | 24n degree | 26n used | 28n odd nodes | 30n hash table
+fn node(w:usize,n:usize,size:usize,x:i64,y:i64,count:usize)->usize{
+ let table:usize=w+30*n*8;
+ let mix:u64=(x as u64)*11400714819323198485u64+(y as u64)*14029467366897019727u64;
+ let mut h:usize=((mix>>29) as usize)%size;
+ while true{
+  let id:usize=gu(table,h);
+  if id==0{
+   if count==2*n{return 0;}
+   su(table,h,count+1);
+   sl(w+16*n*8,count,x);sl(w+18*n*8,count,y);
+   return count+1;
+  }
+  if gl(w+16*n*8,id-1)==x && gl(w+18*n*8,id-1)==y{return id;}
+  h=h+1;
+  if h==size{h=0;}
+ }
+ 0
+}
+// Same probe, but never inserts.
+fn find(w:usize,n:usize,size:usize,x:i64,y:i64)->usize{
+ let table:usize=w+30*n*8;
+ let mix:u64=(x as u64)*11400714819323198485u64+(y as u64)*14029467366897019727u64;
+ let mut h:usize=((mix>>29) as usize)%size;
+ while true{
+  let id:usize=gu(table,h);
+  if id==0{return 0;}
+  if gl(w+16*n*8,id-1)==x && gl(w+18*n*8,id-1)==y{return id;}
+  h=h+1;
+  if h==size{h=0;}
+ }
+ 0
+}
+// Links keep the order in which edges were added.
+fn join(w:usize,n:usize,edge:usize,end:usize,id:usize){
+ let link:usize=edge*2+end+1;
+ su(w+8*n*8,link-1,id);
+ su(w+12*n*8,link-1,0);
+ let tail:usize=gu(w+22*n*8,id);
+ if tail==0{su(w+20*n*8,id,link);}else{su(w+12*n*8,tail-1,link);}
+ su(w+22*n*8,id,link);
+ su(w+24*n*8,id,gu(w+24*n*8,id)+1);
+}
+fn graph(w:usize,n:usize,size:usize)->usize{
+ let mut count:usize=0;
+ let mut e:usize=0;
+ while e<n{
+  let mut end:usize=0;
+  while end<2{
+   let id:usize=node(w,n,size,gl(w,e*4+end*2),gl(w,e*4+end*2+1),count);
+   if id>count{count=id;}
+   join(w,n,e,end,id-1);
+   end=end+1;
+  }
+  e=e+1;
+ }
+ count
+}
+fn before(w:usize,n:usize,a:usize,b:usize)->i32{
+ let p:i64=gl(w+16*n*8,a);
+ let q:i64=gl(w+16*n*8,b);
+ if p<q{return 1;}
+ if p>q{return 0;}
+ if gl(w+18*n*8,a)<gl(w+18*n*8,b){return 1;}
+ 0
+}
+fn sift(w:usize,n:usize,list:usize,first:usize,count:usize){
+ let mut i:usize=first;
+ while i*2+1<count{
+  let mut c:usize=i*2+1;
+  if c+1<count{if before(w,n,gu(list,c),gu(list,c+1))==1{c=c+1;}}
+  if before(w,n,gu(list,i),gu(list,c))==0{return;}
+  let t:usize=gu(list,i);
+  su(list,i,gu(list,c));su(list,c,t);
+  i=c;
+ }
+}
+// Heap sort nodes by x then y, so the result never depends on hashing.
+fn sort(w:usize,n:usize,list:usize,count:usize){
+ let mut i:usize=count/2;
+ while i>0{i=i-1;sift(w,n,list,i,count);}
+ i=count;
+ while i>1{
+  i=i-1;
+  let t:usize=gu(list,0);
+  su(list,0,gu(list,i));su(list,i,t);
+  sift(w,n,list,0,i);
+ }
+}
+fn collect(w:usize,n:usize,nodes:usize,single:i32)->usize{
+ let list:usize=w+28*n*8;
+ let mut count:usize=0;
+ let mut i:usize=0;
+ while i<nodes{
+  let d:usize=gu(w+24*n*8,i);
+  let mut hit:i32=0;
+  if single==1{if d==1{hit=1;}}else{if d%2==1{hit=1;}}
+  if hit==1{su(list,count,i);count=count+1;}
+  i=i+1;
+ }
+ sort(w,n,list,count);
+ count
+}
+// First unused edge at a node, plus one.
+fn unused(w:usize,n:usize,id:usize)->usize{
+ let mut link:usize=gu(w+20*n*8,id);
+ while link!=0{
+  let e:usize=(link-1)/2;
+  if gu(w+26*n*8,e)==0{return e+1;}
+  link=gu(w+12*n*8,link-1);
+ }
+ 0
+}
+fn put(out:usize,k:usize,w:usize,n:usize,id:usize){
+ sl(out,k*2,gl(w+16*n*8,id));sl(out,k*2+1,gl(w+18*n*8,id));
+}
+// Some 3MF seams have distinct vertices only a few microns apart. Pair odd
+// endpoints within 3 um and never close a macroscopic gap.
+fn mend(w:usize,n:usize,size:usize,nodes:usize)->usize{
+ let odd:usize=w+28*n*8;
+ let free:usize=w+26*n*8;
+ let count:usize=collect(w,n,nodes,0);
+ let mut total:usize=n;
+ let mut i:usize=0;
+ // "used" doubles as the availability mark until the walk starts.
+ while i<count{su(free,gu(odd,i),1);i=i+1;}
+ i=0;
+ while i<count{
+  let a:usize=gu(odd,i);
+  if gu(free,a)==1{
+   su(free,a,0);
+   let x:i64=gl(w+16*n*8,a);
+   let y:i64=gl(w+18*n*8,a);
+   let mut best:i64=10i64;
+   let mut mate:usize=0;
+   let mut dx:i64= -3i64;
+   while dx<=3i64{
+    let mut dy:i64= -3i64;
+    while dy<=3i64{
+     let d:i64=dx*dx+dy*dy;
+     if d<best{
+      let id:usize=find(w,n,size,x+dx,y+dy);
+      if id!=0{if gu(free,id-1)==1{best=d;mate=id;}}
+     }
+     dy=dy+1i64;
+    }
+    dx=dx+1i64;
+   }
+   if mate!=0{
+    su(free,mate-1,0);
+    join(w,n,total,0,a);join(w,n,total,1,mate-1);
+    total=total+1;
+   }
+  }
+  i=i+1;
+ }
+ total
+}
+// Closed loops of at least three points. result: loops, open chains.
+pub fn vig_stitch(work:*mut usize,n:usize,size:usize,points:*mut i64,lens:*mut usize,result:*mut usize){
+ let w:usize=@unsafe{work as usize};
+ let out:usize=@unsafe{points as usize};
+ let len:usize=@unsafe{lens as usize};
+ let res:usize=@unsafe{result as usize};
+ let nodes:usize=graph(w,n,size);
+ let total:usize=mend(w,n,size,nodes);
+ let used:usize=w+26*n*8;
+ let ends:usize=w+8*n*8;
+ let mut loops:usize=0;
+ let mut open:usize=0;
+ let mut k:usize=0;
+ let mut e:usize=0;
+ while e<total{
+  if gu(used,e)==0{
+   su(used,e,1);
+   let a:usize=gu(ends,e*2);
+   let mut b:usize=gu(ends,e*2+1);
+   let start:usize=k;
+   put(out,k,w,n,a);k=k+1;
+   let mut more:i32=1;
+   while more==1 && b!=a{
+    put(out,k,w,n,b);k=k+1;
+    let hit:usize=unused(w,n,b);
+    if hit==0{more=0;}
+    else{
+     su(used,hit-1,1);
+     let p:usize=gu(ends,hit*2-2);
+     if p==b{b=gu(ends,hit*2-1);}else{b=p;}
+    }
+   }
+   if a!=b{open=open+1;k=start;}
+   else if k-start<3{k=start;}
+   else{su(len,loops,k-start);loops=loops+1;}
+  }
+  e=e+1;
+ }
+ su(res,0,loops);su(res,1,open);
+}
+// Longest open chains first from free ends, then whatever is left.
+pub fn vig_chain(work:*mut usize,n:usize,size:usize,points:*mut i64,lens:*mut usize)->usize{
+ let w:usize=@unsafe{work as usize};
+ let out:usize=@unsafe{points as usize};
+ let len:usize=@unsafe{lens as usize};
+ let nodes:usize=graph(w,n,size);
+ let count:usize=collect(w,n,nodes,1);
+ let ends:usize=w+8*n*8;
+ let mut chains:usize=0;
+ let mut k:usize=0;
+ let mut i:usize=0;
+ while i<count+n{
+  let mut p:usize=0;
+  if i<count{p=gu(w+28*n*8,i);}else{p=gu(ends,(i-count)*2);}
+  let start:usize=k;
+  let mut hit:usize=unused(w,n,p);
+  if hit!=0{put(out,k,w,n,p);k=k+1;}
+  while hit!=0{
+   su(w+26*n*8,hit-1,1);
+   let a:usize=gu(ends,hit*2-2);
+   if p==a{p=gu(ends,hit*2-1);}else{p=a;}
+   put(out,k,w,n,p);k=k+1;
+   hit=unused(w,n,p);
+  }
+  if k>start{su(len,chains,k-start);chains=chains+1;}
+  i=i+1;
+ }
+ chains
+}
+
+// Stems are x, y, radius and age, four floats each, in grid cells.
+fn slotof(x:f32,y:f32,spacing:f32,gh:usize)->usize{
+ (route.floorf(x/spacing) as usize)*gh+(route.floorf(y/spacing) as usize)
+}
+fn square(a:usize,i:usize,x:f32,y:f32)->f32{
+ let dx:f32=x-gf(a,i*4);
+ let dy:f32=y-gf(a,i*4+1);
+ dx*dx+dy*dy
+}
+fn push(head:usize,tail:usize,next:usize,cell:usize,id:usize){
+ su(next,id,0);
+ if gu(tail,cell)==0{su(head,cell,id+1);}else{su(next,gu(tail,cell)-1,id+1);}
+ su(tail,cell,id+1);
+}
+// Broad flat ceilings keep straight columns. Returns 1 if all cells near j are new.
+fn broad(mask:usize,upper:usize,nx:usize,j:usize,d:usize)->i32{
+ let mut y:usize=0;
+ while y<=2*d{
+  let mut x:usize=0;
+  while x<=2*d{
+   let q:usize=j-d*nx-d+y*nx+x;
+   if gb(mask,q)&24==0 || gb(upper,q)!=0{return 0;}
+   x=x+1;
+  }
+  y=y+1;
+ }
+ 1
+}
+// Descend from overhang contacts. Branch centres are continuous coordinates and
+// their step per layer is bounded by the branch angle.
+// p: spacing, step, tip, diameter, growth, attraction. o: clearance, roof, broad.
+pub fn vig_grow(table:*const usize,levels:usize,nx:usize,ny:usize,p:*const f32,o:*const usize){
+ let rows:usize=@unsafe{table as usize};
+ let par:usize=@unsafe{p as usize};
+ let opt:usize=@unsafe{o as usize};
+ let spacing:f32=gf(par,0);
+ let run:f32=gf(par,1);
+ let tip:f32=gf(par,2);
+ let wide:f32=gf(par,3)*1.8f32;
+ let growth:f32=gf(par,4);
+ let pull:f32=gf(par,5);
+ let clear:usize=gu(opt,0);
+ let roof:f32=gu(opt,1) as f32;
+ let d:usize=gu(opt,2);
+ let area:usize=nx*ny;
+ let gw:usize=nx/3+2;
+ let gh:usize=ny/3+2;
+ let cells:usize=gw*gh;
+ let upper:usize=take(area/8+1);
+ let columns:usize=take(area/8+1);
+ let seeds:usize=take(cells);
+ let head:usize=take(cells);
+ let tail:usize=take(cells);
+ let mut cap:usize=256;
+ let mut stems:usize=take(cap*2);
+ let mut next:usize=take(cap*2);
+ let mut link:usize=take(cap);
+ let mut count:usize=0;
+ let mut level:usize=levels;
+ while level>0{
+  level=level-1;
+  let mask:usize=gu(rows,level);
+  let solid:*const u8=@unsafe{mask as *const u8};
+  let mut j:usize=0;
+  if d>0{
+   while j<area{
+    if gb(mask,j)&24==0{sb(columns,j,0);}
+    else if gb(upper,j)==0 && j%nx>=d && j%nx+d<nx && j>=d*nx && j+d*nx<area{
+     sb(columns,j,broad(mask,upper,nx,j,d));
+    }
+    j=j+1;
+   }
+  }
+  fill(seeds,cells);
+  j=0;
+  while j<area{
+   let v:i32=gb(mask,j);
+   if v&24!=0{
+    if gb(upper,j)==0 && gb(columns,j)==0{
+     let x:f32=(j%nx) as f32;
+     let y:f32=(j/nx) as f32;
+     let cell:usize=slotof(x,y,spacing,gh);
+     let mx:f32=(route.floorf(x/spacing)+0.5f32)*spacing;
+     let my:f32=(route.floorf(y/spacing)+0.5f32)*spacing;
+     let old:usize=gu(seeds,cell);
+     if old==0{su(seeds,cell,j+1);}
+     else{
+      let ox:f32=((old-1)%nx) as f32-mx;
+      let oy:f32=((old-1)/nx) as f32-my;
+      if (x-mx)*(x-mx)+(y-my)*(y-my)<ox*ox+oy*oy{su(seeds,cell,j+1);}
+     }
+    }
+    sb(upper,j,1);
+    if gb(columns,j)==0{sb(mask,j,v&231);}
+   }else{sb(upper,j,0);}
+   j=j+1;
+  }
+  // Every stem and every seed can survive, so make room for both.
+  if count+cells>cap{
+   let size:usize=(count+cells)*2;
+   let a:usize=take(size*2);
+   let mut i:usize=0;
+   while i<count*4{sf(a,i,gf(stems,i));i=i+1;}
+   give(stems);give(next);give(link);
+   stems=a;next=take(size*2);link=take(size);cap=size;
+  }
+  fill(head,cells);fill(tail,cells);
+  let mut i:usize=0;
+  while i<count{
+   push(head,tail,link,slotof(gf(stems,i*4),gf(stems,i*4+1),spacing,gh),i);
+   i=i+1;
+  }
+  // Aim at the closest neighbour within reach. Store the target in "next".
+  i=0;
+  while i<count{
+   let x:f32=gf(stems,i*4);
+   let y:f32=gf(stems,i*4+1);
+   let cx:usize=route.floorf(x/spacing) as usize;
+   let cy:usize=route.floorf(y/spacing) as usize;
+   let mut tx:f32=x;
+   let mut ty:f32=y;
+   let mut best:f32=spacing*spacing*pull*pull;
+   let mut u:usize=cx-lower(cx,2);
+   while u<=cx+2 && u<gw{
+    let mut v:usize=cy-lower(cy,2);
+    while v<=cy+2 && v<gh{
+     let mut id:usize=gu(head,u*gh+v);
+     while id!=0{
+      if id-1!=i{
+       let q:f32=square(stems,id-1,x,y);
+       if q<best{best=q;tx=gf(stems,id*4-4);ty=gf(stems,id*4-3);}
+      }
+      id=gu(link,id-1);
+     }
+     v=v+1;
+    }
+    u=u+1;
+   }
+   sf(next,i*4,tx);sf(next,i*4+1,ty);
+   i=i+1;
+  }
+  // Move each stem. Targets are read before their record can be overwritten.
+  fill(head,cells);fill(tail,cells);
+  let mut kept:usize=0;
+  i=0;
+  while i<count{
+   let x:f32=gf(stems,i*4);
+   let y:f32=gf(stems,i*4+1);
+   let mut sx:f32=gf(next,i*4)-x;
+   let mut sy:f32=gf(next,i*4+1)-y;
+   let len:f32=sx*sx+sy*sy;
+   if len>run*run{
+    let q:f32=route.sqrtf(len);
+    sx=run*(sx/q);sy=run*(sy/q);
+   }
+   let mut px:f32=0.0f32;
+   let mut py:f32=0.0f32;
+   let mut found:i32=0;
+   let mut t:usize=0;
+   while t<6 && found==0{
+    px=x;py=y;
+    if t==0{px=x+sx;py=y+sy;}
+    if t==2{px=x+run;}
+    if t==3{px=x-run;}
+    if t==4{py=y+run;}
+    if t==5{py=y-run;}
+    if px>=0.0f32 && py>=0.0f32 && px<=((nx-1) as f32) && py<=((ny-1) as f32){
+     let k:usize=(route.roundf(py) as usize)*nx+(route.roundf(px) as usize);
+     if vig_near(solid,nx as i32,ny as i32,k as i32,clear as i32)==0{found=1;}
+    }
+    t=t+1;
+   }
+   if found==1{
+    let r:f32=minf(gf(stems,i*4+2)+growth,wide);
+    let cell:usize=slotof(px,py,spacing,gh);
+    let mut id:usize=gu(head,cell);
+    let mut hit:usize=0;
+    while id!=0 && hit==0{
+     if route.sqrtf(square(next,id-1,px,py))<r*0.78f32{hit=id;}
+     id=gu(link,id-1);
+    }
+    if hit!=0{
+     sf(next,hit*4-2,minf(route.hypotf(gf(next,hit*4-2),r)*0.82f32,wide));
+    }else{
+     sf(next,kept*4,px);sf(next,kept*4+1,py);sf(next,kept*4+2,r);
+     sf(next,kept*4+3,gf(stems,i*4+3)+1.0f32);
+     push(head,tail,link,cell,kept);
+     kept=kept+1;
+    }
+   }
+   i=i+1;
+  }
+  let mut c:usize=0;
+  while c<cells{
+   let s:usize=gu(seeds,c);
+   if s!=0{
+    let x:f32=((s-1)%nx) as f32;
+    let y:f32=((s-1)/nx) as f32;
+    let mut id:usize=gu(head,c);
+    let mut taken:i32=0;
+    while id!=0{
+     if route.sqrtf(square(next,id-1,x,y))<tip{taken=1;}
+     id=gu(link,id-1);
+    }
+    if taken==0{
+     sf(next,kept*4,x);sf(next,kept*4+1,y);sf(next,kept*4+2,tip);sf(next,kept*4+3,0.0f32);
+     kept=kept+1;
+    }
+   }
+   c=c+1;
+  }
+  let swap:usize=stems;
+  stems=next;next=swap;count=kept;
+  let paint:*mut u8=@unsafe{mask as *mut u8};
+  i=0;
+  while i<count{
+   let mut r:f32=gf(stems,i*4+2);
+   if level<3{r=r+1.5f32;}
+   let mut contact:i32=0;
+   if gf(stems,i*4+3)<roof{contact=1;}
+   vig_stem(paint,nx,ny,gf(stems,i*4),gf(stems,i*4+1),r,clear,contact);
+   i=i+1;
+  }
+ }
+ give(upper);give(columns);give(seeds);give(head);give(tail);give(stems);give(next);give(link);
+}

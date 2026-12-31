@@ -1,0 +1,892 @@
+
+// ---------------------------------------------------------------------------
+// Planning around the masks: which triangles meet which layer, wall lines with
+// painted colours, support outlines, new islands and the final print order.
+// Lines use the 20 byte layout described in slicer.blood. A layer table holds
+// two words per layer: the address of its lines and their count.
+bridge "C" plan {
+ fn roundf(x:f32)->f32;
+ fn ceilf(x:f32)->f32;
+ fn floorf(x:f32)->f32;
+ fn sqrtf(x:f32)->f32;
+}
+fn between(ax:f32,ay:f32,bx:f32,by:f32)->f32{
+ let x:f32=ax-bx;
+ let y:f32=ay-by;
+ plan.sqrtf(x*x+y*y)
+}
+// Micrometres to millimetres.
+fn mm(p:usize,i:usize)->f32{(gl(p,i) as f32)*0.001f32}
+// Number of layers whose cutting plane lies below z.
+fn under(planes:usize,count:usize,z:f32)->usize{
+ let mut lo:usize=0;
+ let mut hi:usize=count;
+ while lo<hi{
+  let mid:usize=(lo+hi)/2;
+  if gf(planes,mid*3)<z{lo=mid+1;}else{hi=mid;}
+ }
+ lo
+}
+// Without ids: count hits per layer, turn them into start offsets, return the
+// total. With ids: list the triangles. ends[k] is then the end of layer k.
+pub fn vig_levels(v:*const f32,idx:*const u32,tris:usize,planes:*const f32,count:usize,ends:*mut usize,ids:*mut u32,most:usize)->usize{
+ let vs:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let p:usize=@unsafe{planes as usize};
+ let e:usize=@unsafe{ends as usize};
+ let o:usize=@unsafe{ids as usize};
+ let mut hits:usize=0;
+ let mut i:usize=0;
+ while i<tris{
+  let a:f32=gf(vs,gi(t,i*3)*3+2);
+  let b:f32=gf(vs,gi(t,i*3+1)*3+2);
+  let c:f32=gf(vs,gi(t,i*3+2)*3+2);
+  let mut k:usize=under(p,count,minf(minf(a,b),c));
+  let r:usize=under(p,count,maxf(maxf(a,b),c));
+  hits=hits+r-k;
+  if hits>=most{return hits;}
+  while k<r{
+   if o==0{su(e,k,gu(e,k)+1);}
+   else{s32(o,gu(e,k),i as u32);su(e,k,gu(e,k)+1);}
+   k=k+1;
+  }
+  i=i+1;
+ }
+ if o==0{
+  let mut at:usize=0;
+  i=0;
+  while i<count{
+   let n:usize=gu(e,i);
+   su(e,i,at);
+   at=at+n;
+   i=i+1;
+  }
+ }
+ hits
+}
+// Cut the listed triangles at z. edges: four micrometre values per segment.
+pub fn vig_slice(v:*const f32,idx:*const u32,paint:*const u8,ids:*const u32,n:usize,z:f32,edges:*mut i64,slots:*mut u8)->usize{
+ let vs:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let c:usize=@unsafe{paint as usize};
+ let list:usize=@unsafe{ids as usize};
+ let e:usize=@unsafe{edges as usize};
+ let s:usize=@unsafe{slots as usize};
+ let w:usize=take(8);
+ let mut found:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  let id:usize=gi(list,i);
+  let mut k:usize=0;
+  while k<9{
+   sf(w,k,gf(vs,gi(t,id*3+k/3)*3+k%3));
+   k=k+1;
+  }
+  let tri:*const f32=@unsafe{w as *const f32};
+  let out:*mut f32=@unsafe{(w+40) as *mut f32};
+  if vig_section(tri,z,out)==1{
+   k=0;
+   while k<4{sl(e,found*4+k,gf(w,10+k) as i64);k=k+1;}
+   let mut slot:i32=0;
+   if c!=0{slot=gb(c,id);}
+   sb(s,found,slot);
+   found=found+1;
+  }
+  i=i+1;
+ }
+ give(w);
+ found
+}
+// Closed rings to lines. Painted segments (n of them) colour the walls: every
+// step takes the slot of the nearest one. A zero out only returns the capacity.
+pub fn vig_walls(pts:*const i64,lens:*const usize,kinds:*const u8,rings:usize,edges:*const i64,slots:*const u8,n:usize,step:f32,cell:f32,out:*mut u8)->usize{
+ let p:usize=@unsafe{pts as usize};
+ let ls:usize=@unsafe{lens as usize};
+ let ks:usize=@unsafe{kinds as usize};
+ let e:usize=@unsafe{edges as usize};
+ let c:usize=@unsafe{slots as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut gx:f32=0.0f32;
+ let mut gy:f32=0.0f32;
+ let mut gw:usize=0;
+ let mut gh:usize=0;
+ let mut head:usize=0;
+ let mut tail:usize=0;
+ let mut next:usize=0;
+ let mut own:usize=0;
+ let mut i:usize=0;
+ if o!=0 && n>0{
+  // Bucket the painted segments. One spare cell on each side absorbs rounding.
+  gx=plan.floorf(mm(e,0)/cell);
+  gy=plan.floorf(mm(e,1)/cell);
+  let mut hx:f32=gx;
+  let mut hy:f32=gy;
+  let mut total:usize=0;
+  while i<n{
+   let ax:f32=mm(e,i*4);
+   let ay:f32=mm(e,i*4+1);
+   let bx:f32=mm(e,i*4+2);
+   let by:f32=mm(e,i*4+3);
+   gx=minf(gx,plan.floorf(minf(ax,bx)/cell));
+   gy=minf(gy,plan.floorf(minf(ay,by)/cell));
+   hx=maxf(hx,plan.floorf(maxf(ax,bx)/cell));
+   hy=maxf(hy,plan.floorf(maxf(ay,by)/cell));
+   total=total+(plan.ceilf(between(ax,ay,bx,by)/cell*2.0f32) as usize)+1;
+   i=i+1;
+  }
+  gx=gx-1.0f32;
+  gy=gy-1.0f32;
+  gw=((hx-gx) as usize)+2;
+  gh=((hy-gy) as usize)+2;
+  head=take(gw*gh);
+  tail=take(gw*gh);
+  next=take(total);
+  own=take(total);
+  let mut id:usize=0;
+  i=0;
+  while i<n{
+   let ax:f32=mm(e,i*4);
+   let ay:f32=mm(e,i*4+1);
+   let bx:f32=mm(e,i*4+2);
+   let by:f32=mm(e,i*4+3);
+   let parts:usize=plan.ceilf(between(ax,ay,bx,by)/cell*2.0f32) as usize;
+   let mut whole:usize=parts;
+   if whole==0{whole=1;}
+   let mut j:usize=0;
+   while j<=parts{
+    let t:f32=(j as f32)/(whole as f32);
+    let x:usize=(plan.floorf(blend(ax,bx,t)/cell)-gx) as usize;
+    let y:usize=(plan.floorf(blend(ay,by,t)/cell)-gy) as usize;
+    su(own,id,i);
+    push(head,tail,next,x*gh+y,id);
+    id=id+1;
+    j=j+1;
+   }
+   i=i+1;
+  }
+ }
+ let mut count:usize=0;
+ let mut base:usize=0;
+ let mut ring:usize=0;
+ while ring<rings{
+  let m:usize=gu(ls,ring);
+  let mut j:usize=0;
+  while j<m{
+   let a:usize=base+j;
+   let b:usize=base+(j+1)%m;
+   let ax:f32=mm(p,a*2);
+   let ay:f32=mm(p,a*2+1);
+   let bx:f32=mm(p,b*2);
+   let by:f32=mm(p,b*2+1);
+   let mut steps:usize=1;
+   if n>0{steps=plan.ceilf(between(ax,ay,bx,by)/step) as usize;}
+   if o==0{count=count+steps;}
+   else{
+    let mut prev:usize=256;
+    let mut k:usize=0;
+    while k<steps{
+     let s:f32=(k as f32)/(steps as f32);
+     let t:f32=((k+1) as f32)/(steps as f32);
+     let ux:f32=blend(ax,bx,s);
+     let uy:f32=blend(ay,by,s);
+     let vx:f32=blend(ax,bx,t);
+     let vy:f32=blend(ay,by,t);
+     let mut slot:usize=0;
+     if n>0{
+      let mx:f32=(ux+vx)*0.5f32;
+      let my:f32=(uy+vy)*0.5f32;
+      let cx:f32=plan.floorf(mx/cell)-gx;
+      let cy:f32=plan.floorf(my/cell)-gy;
+      let mut found:i32=0;
+      let mut best:f32=0.0f32;
+      let mut q:usize=0;
+      while q<9{
+       let x:f32=cx+((q/3) as f32)-1.0f32;
+       let y:f32=cy+((q%3) as f32)-1.0f32;
+       if x>=0.0f32 && y>=0.0f32 && x<(gw as f32) && y<(gh as f32){
+        let mut at:usize=gu(head,(x as usize)*gh+(y as usize));
+        while at!=0{
+         let id:usize=gu(own,at-1);
+         let sx:f32=mm(e,id*4);
+         let sy:f32=mm(e,id*4+1);
+         let dx:f32=mm(e,id*4+2)-sx;
+         let dy:f32=mm(e,id*4+3)-sy;
+         let r:f32=minf(maxf(((mx-sx)*dx+(my-sy)*dy)/(dx*dx+dy*dy),0.0f32),1.0f32);
+         let fx:f32=mx-(sx+dx*r);
+         let fy:f32=my-(sy+dy*r);
+         let dist:f32=fx*fx+fy*fy;
+         if found==0 || dist<best{found=1;best=dist;slot=gb(c,id) as usize;}
+         at=gu(next,at-1);
+        }
+       }
+       q=q+1;
+      }
+     }
+     if prev==slot{sf(o+(count-1)*20,2,vx);sf(o+(count-1)*20,3,vy);}
+     else{
+      draw(o,count,ux,uy,vx,vy,gb(ks,ring),slot as i32);
+      count=count+1;
+      prev=slot;
+     }
+     k=k+1;
+    }
+   }
+   j=j+1;
+  }
+  base=base+m;
+  ring=ring+1;
+ }
+ if head!=0{give(head);give(tail);give(next);give(own);}
+ count
+}
+
+// Support outlines. side: 0 every cell with the bit, 1 only upper contact,
+// 2 only lower contact (bit 128).
+fn owns(m:usize,j:usize,bit:i32,side:i32)->i32{
+ let b:i32=gb(m,j);
+ if b&bit==0{return 0;}
+ if side==1 && b&128!=0{return 0;}
+ if side==2 && b&128==0{return 0;}
+ 1
+}
+fn corner(o:f32,k:usize,w:f32)->i64{plan.roundf((o+((k as f32)-0.5f32)*w)*1000.0f32) as i64}
+fn rim4(e:usize,n:usize,ax:i64,ay:i64,bx:i64,by:i64)->usize{
+ if e!=0{sl(e,n*4,ax);sl(e,n*4+1,ay);sl(e,n*4+2,bx);sl(e,n*4+3,by);}
+ n+1
+}
+// Cell edges around the marked area, then the border cells in list. Returns the
+// number of edges (edges is zero) or of border cells.
+pub fn vig_border(mask:*const u8,nx:usize,ny:usize,ox:f32,oy:f32,w:f32,bit:i32,side:i32,edges:*mut i64,list:*mut usize)->usize{
+ let m:usize=@unsafe{mask as usize};
+ let e:usize=@unsafe{edges as usize};
+ let l:usize=@unsafe{list as usize};
+ let mut n:usize=0;
+ let mut cells:usize=0;
+ let mut j:usize=0;
+ while j<nx*ny{
+  if owns(m,j,bit,side)==1{
+   let x:usize=j%nx;
+   let y:usize=j/nx;
+   let x0:i64=corner(ox,x,w);
+   let x1:i64=corner(ox,x+1,w);
+   let y0:i64=corner(oy,y,w);
+   let y1:i64=corner(oy,y+1,w);
+   let from:usize=n;
+   let mut inner:i32=0;
+   if x>0{inner=owns(m,j-1,bit,side);}
+   if inner==0{n=rim4(e,n,x0,y0,x0,y1);}
+   inner=0;
+   if x+1<nx{inner=owns(m,j+1,bit,side);}
+   if inner==0{n=rim4(e,n,x1,y0,x1,y1);}
+   inner=0;
+   if y>0{inner=owns(m,j-nx,bit,side);}
+   if inner==0{n=rim4(e,n,x0,y0,x1,y0);}
+   inner=0;
+   if y+1<ny{inner=owns(m,j+nx,bit,side);}
+   if inner==0{n=rim4(e,n,x0,y1,x1,y1);}
+   if n>from && l!=0{su(l,cells,j);cells=cells+1;}
+  }
+  j=j+1;
+ }
+ if e==0{return n;}
+ cells
+}
+// Clear a bit on the listed cells, or on the whole area without a list.
+pub fn vig_unmark(mask:*mut u8,list:*const usize,n:usize,bit:i32,side:i32){
+ let m:usize=@unsafe{mask as usize};
+ let l:usize=@unsafe{list as usize};
+ let mut i:usize=0;
+ while i<n{
+  if l!=0{let j:usize=gu(l,i);sb(m,j,gb(m,j)&(255-bit));}
+  else if owns(m,i,bit,side)==1{sb(m,i,gb(m,i)&(255-bit));}
+  i=i+1;
+ }
+}
+
+// New islands: layer numbers in at, end offsets in ends, cells in one list.
+fn startof(ends:usize,i:usize)->usize{
+ if i==0{return 0;}
+ gu(ends,i-1)
+}
+pub fn vig_mark(rows:*const usize,at:*const usize,ends:*const usize,n:usize,cells:*const usize,on:i32){
+ let table:usize=@unsafe{rows as usize};
+ let a:usize=@unsafe{at as usize};
+ let e:usize=@unsafe{ends as usize};
+ let c:usize=@unsafe{cells as usize};
+ let mut i:usize=0;
+ while i<n{
+  let m:usize=gu(table,gu(a,i));
+  let mut k:usize=startof(e,i);
+  while k<gu(e,i){
+   let j:usize=gu(c,k);
+   if on==1{sb(m,j,gb(m,j)|128);}else{sb(m,j,gb(m,j)&127);}
+   k=k+1;
+  }
+  i=i+1;
+ }
+}
+// Load paths under new islands, before branches are thinned: bottom, top, cell.
+pub fn vig_posts(rows:*const usize,at:*const usize,ends:*const usize,n:usize,cells:*const usize,nx:usize,area:usize,gap:usize,plate:i32,out:*mut usize)->usize{
+ let table:usize=@unsafe{rows as usize};
+ let a:usize=@unsafe{at as usize};
+ let e:usize=@unsafe{ends as usize};
+ let c:usize=@unsafe{cells as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut found:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  if gu(a,i)>gap{
+   let top:usize=gu(a,i)-gap-1;
+   let m:usize=gu(table,top);
+   let mut k:usize=startof(e,i);
+   while k<gu(e,i){
+    let j:usize=gu(c,k);
+    let mut side:usize=0;
+    while side<5{
+     let mut q:usize=j;
+     if side>0{q=beside(j,side-1,nx,area);}
+     if q<area{
+      if gb(m,q)&24!=0{
+       let mut bottom:usize=top;
+       let mut more:i32=1;
+       while more==1{
+        more=0;
+        if bottom>0{if gb(gu(table,bottom-1),q)&24!=0{bottom=bottom-1;more=1;}}
+       }
+       if bottom==0 || plate==0{
+        su(o,found*3,bottom);su(o,found*3+1,top);su(o,found*3+2,q);
+        found=found+1;
+       }
+      }
+     }
+     side=side+1;
+    }
+    k=k+1;
+   }
+  }
+  i=i+1;
+ }
+ found
+}
+pub fn vig_raise(rows:*const usize,posts:*const usize,n:usize,roof:usize){
+ let table:usize=@unsafe{rows as usize};
+ let p:usize=@unsafe{posts as usize};
+ let mut i:usize=0;
+ while i<n{
+  let top:usize=gu(p,i*3+1);
+  let j:usize=gu(p,i*3+2);
+  let mut k:usize=gu(p,i*3);
+  while k<=top{
+   let m:usize=gu(table,k);
+   if gb(m,j)&16==0{
+    if top-k<roof{sb(m,j,16);}else{sb(m,j,8);}
+   }
+   k=k+1;
+  }
+  i=i+1;
+ }
+}
+// Order ids by key, then by id, so equal keys keep their order.
+fn after(key:usize,a:usize,b:usize)->i32{
+ let x:f32=gf(key,a);
+ let y:f32=gf(key,b);
+ if x>y{return 1;}
+ if x==y && a>b{return 1;}
+ 0
+}
+fn settle(key:usize,ids:usize,first:usize,n:usize){
+ let mut i:usize=first;
+ while i*2+1<n{
+  let mut k:usize=i*2+1;
+  if k+1<n{if after(key,gu(ids,k+1),gu(ids,k))==1{k=k+1;}}
+  let a:usize=gu(ids,i);
+  let b:usize=gu(ids,k);
+  if after(key,b,a)==0{return;}
+  su(ids,i,b);su(ids,k,a);
+  i=k;
+ }
+}
+fn arrange(key:usize,ids:usize,n:usize){
+ let mut i:usize=0;
+ while i<n{su(ids,i,i);i=i+1;}
+ i=n/2;
+ while i>0{i=i-1;settle(key,ids,i,n);}
+ i=n;
+ while i>1{
+  i=i-1;
+  let a:usize=gu(ids,0);
+  su(ids,0,gu(ids,i));su(ids,i,a);
+  settle(key,ids,0,i);
+ }
+}
+// A short contact roof on a bed-anchored column under each island, only when the
+// complete column clears the model. Bit 64 keeps the interface solid there.
+pub fn vig_anchor(rows:*const usize,at:*const usize,ends:*const usize,n:usize,cells:*const usize,nx:usize,ny:usize,ox:f32,oy:f32,w:f32,gap:usize,roof:usize,clear:usize,first:usize){
+ let table:usize=@unsafe{rows as usize};
+ let a:usize=@unsafe{at as usize};
+ let e:usize=@unsafe{ends as usize};
+ let c:usize=@unsafe{cells as usize};
+ let r:usize=minf(maxf(plan.ceilf(1.3f32/w),2.0f32),6.0f32) as usize;
+ let mut i:usize=0;
+ while i<n{
+  if gu(a,i)>gap{
+   let top:usize=gu(a,i)-gap-1;
+   let m:usize=gu(table,top);
+   let list:usize=c+startof(e,i)*8;
+   let count:usize=gu(e,i)-startof(e,i);
+   let mut held:i32=0;
+   let mut sx:f32=0.0f32;
+   let mut sy:f32=0.0f32;
+   let mut k:usize=0;
+   while k<count{
+    let j:usize=gu(list,k);
+    if gb(m,j)&24!=0{held=1;}
+    sx=sx+(ox+((j%nx) as f32)*w);
+    sy=sy+(oy+((j/nx) as f32)*w);
+    k=k+1;
+   }
+   if held==0 && count>0{
+    sx=sx/(count as f32);
+    sy=sy/(count as f32);
+    let key:usize=take(count);
+    let ids:usize=take(count);
+    k=0;
+    while k<count{
+     let j:usize=gu(list,k);
+     let dx:f32=ox+((j%nx) as f32)*w-sx;
+     let dy:f32=oy+((j/nx) as f32)*w-sy;
+     sf(key,k,dx*dx+dy*dy);
+     k=k+1;
+    }
+    arrange(key,ids,count);
+    let mut jump:usize=count/12;
+    if jump==0{jump=1;}
+    k=0;
+    while k<count{
+     if vig_column(rows,top,nx,ny,gu(list,gu(ids,k)),r,clear,first,roof)==1{k=count;}
+     k=k+jump;
+    }
+    give(key);give(ids);
+   }
+   if roof>0{
+    k=0;
+    while k<count{
+     let j:usize=gu(list,k);
+     if gb(m,j)&16!=0{sb(m,j,gb(m,j)|64);}
+     k=k+1;
+    }
+   }
+  }
+  i=i+1;
+ }
+}
+fn stamp(layers:usize,count:usize,k:usize,marks:usize,nx:usize,ny:usize,ox:f32,oy:f32,w:f32,bit:i32){
+ if k>=count{return;}
+ let l:usize=gu(layers,k*2);
+ let n:usize=gu(layers,k*2+1);
+ let m:*mut u8=@unsafe{marks as *mut u8};
+ let mut i:usize=0;
+ while i<n{
+  let kind:i32=lk(l,i);
+  if (kind>=4 && bit==2) || (kind<4 && bit!=2){
+   let line:*const f32=@unsafe{(l+i*20) as *const f32};
+   vig_trace(m,nx,ny,line,ox,oy,w,bit);
+  }
+  i=i+1;
+ }
+}
+// Check the generated extrusion paths, including loss of narrow features during
+// perimeter offsets. The planned mask alone is not proof of contact. Writes the
+// layer numbers, counted from one, that start in mid-air.
+pub fn vig_floating(at:*const usize,ends:*const usize,n:usize,cells:*const usize,nx:usize,ny:usize,ox:f32,oy:f32,w:f32,gap:usize,layers:*const usize,count:usize,out:*mut usize)->usize{
+ let a:usize=@unsafe{at as usize};
+ let e:usize=@unsafe{ends as usize};
+ let c:usize=@unsafe{cells as usize};
+ let table:usize=@unsafe{layers as usize};
+ let o:usize=@unsafe{out as usize};
+ if n==0{return 0;}
+ let mx:usize=nx*2+4;
+ let my:usize=ny*2+4;
+ let words:usize=mx*my/8+1;
+ let marks:usize=take(words);
+ let stack:usize=take(mx*my);
+ let m:*mut u8=@unsafe{marks as *mut u8};
+ let s:*mut usize=@unsafe{stack as *mut usize};
+ let mut last:usize=0;
+ let mut found:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  let layer:usize=gu(a,i);
+  if layer!=last{
+   last=layer;
+   fill(marks,words);
+   stamp(table,count,layer,marks,mx,my,ox,oy,w,1);
+   if layer>gap{stamp(table,count,layer-gap-1,marks,mx,my,ox,oy,w,2);}
+   stamp(table,count,layer-1,marks,mx,my,ox,oy,w,4);
+  }
+  // Follow the actual bead around a contour rather than treating diagonal
+  // pixels along a thin curved wall as separate islands.
+  let mut k:usize=startof(e,i);
+  while k<gu(e,i){
+   let j:usize=gu(c,k);
+   let pos:usize=(j/nx*2+2)*mx+(j%nx)*2+2;
+   let mut q:usize=0;
+   while q<9{
+    if vig_follow(m,mx,pos+(q/3)*mx+q%3-mx-1,s)==2{
+     let mut known:usize=0;
+     if found>0{known=gu(o,found-1);}
+     if known!=layer+1{su(o,found,layer+1);found=found+1;}
+    }
+    q=q+1;
+   }
+   k=k+1;
+  }
+  i=i+1;
+ }
+ give(marks);give(stack);
+ found
+}
+pub fn vig_colour(rows:*const usize,planes:*const f32,count:usize,nx:usize,ny:usize,v:*const f32,idx:*const u32,paint:*const u8,tris:usize,ox:f32,oy:f32,w:f32){
+ let vs:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let c:usize=@unsafe{paint as usize};
+ let tri:usize=take(8);
+ let ptr:*const f32=@unsafe{tri as *const f32};
+ let mut i:usize=0;
+ while i<tris{
+  let slot:i32=gb(c,i);
+  if slot!=0{
+   let mut k:usize=0;
+   while k<9{
+    sf(tri,k,gf(vs,gi(t,i*3+k/3)*3+k%3));
+    k=k+1;
+   }
+   vig_paint(rows,planes,count,nx,ny,ptr,ox,oy,w,slot);
+  }
+  i=i+1;
+ }
+ give(tri);
+}
+// Footprint of faces from..to. Returns 0 if they are not all painted with slot.
+pub fn vig_footprint(v:*const f32,idx:*const u32,paint:*const u8,from:usize,to:usize,slot:i32,out:*mut f32)->i32{
+ let vs:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let c:usize=@unsafe{paint as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut i:usize=from;
+ while i<to{
+  if slot<4{if gb(c,i)!=slot{return 0;}}else{if gb(c,i)==0{return 0;}}
+  i=i+1;
+ }
+ i=from*3;
+ while i<to*3{
+  let x:f32=gf(vs,gi(t,i)*3);
+  let y:f32=gf(vs,gi(t,i)*3+1);
+  sf(o,0,minf(gf(o,0),x));sf(o,1,minf(gf(o,1),y));
+  sf(o,2,maxf(gf(o,2),x));sf(o,3,maxf(gf(o,3),y));
+  i=i+1;
+ }
+ 1
+}
+
+fn copy20(from:usize,i:usize,to:usize,j:usize){
+ let mut k:usize=0;
+ while k<5{s32(to,j*5+k,g32(from,i*5+k));k=k+1;}
+}
+// Final slots and print order. slots: chosen filament per kind, counted from one,
+// 0 for none.
+// boxes: x0 y0 x1 y1 slot for objects with their own filament. Slot + 4 only fills
+// in what is not painted, for painted objects without any slot 0 on them.
+// Within a layer lines are grouped by slot, starting with the previous tool.
+// sum: total length, support length.
+pub fn vig_finish(layers:*const usize,count:usize,slots:*const usize,boxes:*const f32,nb:usize,infill:i32,sum:*mut f32){
+ let table:usize=@unsafe{layers as usize};
+ let c:usize=@unsafe{slots as usize};
+ let b:usize=@unsafe{boxes as usize};
+ let s:usize=@unsafe{sum as usize};
+ let mut most:usize=0;
+ let mut i:usize=0;
+ while i<count{
+  if gu(table,i*2+1)>most{most=gu(table,i*2+1);}
+  i=i+1;
+ }
+ let spare:usize=take(most*5/2+1);
+ let mut tool:i32=0;
+ i=0;
+ while i<count{
+  let l:usize=gu(table,i*2);
+  let n:usize=gu(table,i*2+1);
+  let mut k:usize=0;
+  while k<n{
+   let kind:i32=lk(l,k);
+   let mut own:usize=nb;
+   if kind<4 && nb>0{
+    let x:f32=(lf(l,k,0)+lf(l,k,2))*0.5f32;
+    let y:f32=(lf(l,k,1)+lf(l,k,3))*0.5f32;
+    let mut q:usize=0;
+    while q<nb{
+     if x>=gf(b,q*5) && y>=gf(b,q*5+1) && x<=gf(b,q*5+2) && y<=gf(b,q*5+3){own=q;q=nb;}
+     q=q+1;
+    }
+   }
+   let mut forced:i32= -1;
+   if own<nb{forced=gf(b,own*5+4) as i32;}
+   if forced>=0 && forced<4{sb(l,k*20+17,forced);}
+   else{
+    let want:usize=gu(c,kind as usize);
+    if lt(l,k)==0{
+     if want>=1 && want<=4{sb(l,k*20+17,(want-1) as i32);}
+     else if forced>=4{sb(l,k*20+17,forced-4);}
+    }
+   }
+   k=k+1;
+  }
+  // Supports without a chosen filament follow the model: the loaded tool if this
+  // layer needs it, otherwise the first one it does. They never cause a change.
+  let mut follow:i32=4;
+  k=0;
+  while k<n{
+   if lk(l,k)<4{
+    if lt(l,k)==tool{follow=tool;k=n;}
+    else if follow==4{follow=lt(l,k);}
+   }
+   k=k+1;
+  }
+  if follow==4{follow=tool;}
+  k=0;
+  while k<n{
+   let kind:i32=lk(l,k);
+   if kind>=4{if gu(c,kind as usize)==0{sb(l,k*20+17,follow);}}
+   k=k+1;
+  }
+  let mut at:usize=0;
+  let mut pass:i32=0;
+  if infill==1{
+   while pass<2{
+    k=0;
+    while k<n{
+     let kind:i32=lk(l,k);
+     let mut fill2:i32=1;
+     if kind==2 || kind==3{fill2=0;}
+     if fill2==pass{copy20(l,k,spare,at);at=at+1;}
+     k=k+1;
+    }
+    pass=pass+1;
+   }
+   k=0;
+   while k<n{copy20(spare,k,l,k);k=k+1;}
+  }
+  let mut mixed:i32=0;
+  k=0;
+  while k<n{if lt(l,k)!=tool{mixed=1;k=n;} k=k+1;}
+  if mixed==1{
+   at=0;pass=0;
+   while pass<4{
+    k=0;
+    while k<n{
+     if (lt(l,k)+4-tool)%4==pass{copy20(l,k,spare,at);at=at+1;}
+     k=k+1;
+    }
+    pass=pass+1;
+   }
+   k=0;
+   while k<n{copy20(spare,k,l,k);k=k+1;}
+   tool=lt(l,n-1);
+  }
+  k=0;
+  while k<n{
+   let len:f32=span(l,k);
+   sf(s,0,gf(s,0)+len);
+   if lk(l,k)>=4{sf(s,1,gf(s,1)+len);}
+   k=k+1;
+  }
+  i=i+1;
+ }
+ give(spare);
+}
+
+// Checks and sums over the lines of one layer.
+// 0 fine, 1 too close to the bed edge, 2 unknown slot. Marks the slots in use.
+pub fn vig_inside(lines:*const u8,n:usize,used:*mut u8)->i32{
+ let l:usize=@unsafe{lines as usize};
+ let u:usize=@unsafe{used as usize};
+ let mut i:usize=0;
+ while i<n{
+  let mut k:usize=0;
+  while k<4{
+   let x:f32=lf(l,i,k);
+   let y:f32=lf(l,i,k+1);
+   if !(x>=1.0f32 && y>=2.0f32 && x<=255.0f32 && y<=254.0f32){return 1;}
+   k=k+2;
+  }
+  if lt(l,i)>=4{return 2;}
+  sb(u,lt(l,i) as usize,1);
+  i=i+1;
+ }
+ 0
+}
+pub fn vig_extent(lines:*const u8,n:usize,out:*mut f32){
+ let l:usize=@unsafe{lines as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut i:usize=0;
+ while i<n*2{
+  let x:f32=lf(l,i/2,(i%2)*2);
+  let y:f32=lf(l,i/2,(i%2)*2+1);
+  sf(o,0,minf(gf(o,0),x));sf(o,1,minf(gf(o,1),y));
+  sf(o,2,maxf(gf(o,2),x));sf(o,3,maxf(gf(o,3),y));
+  i=i+1;
+ }
+}
+pub fn vig_length(lines:*const u8,n:usize)->f32{
+ let l:usize=@unsafe{lines as usize};
+ let mut sum:f32=0.0f32;
+ let mut i:usize=0;
+ while i<n{sum=sum+span(l,i);i=i+1;}
+ sum
+}
+// Extrusion seconds, then millimetres of 1.75 mm filament per slot.
+pub fn vig_usage(lines:*const u8,n:usize,h:f32,speeds:*const f32,widths:*const f32,sum:*mut f32){
+ let l:usize=@unsafe{lines as usize};
+ let v:usize=@unsafe{speeds as usize};
+ let w:usize=@unsafe{widths as usize};
+ let s:usize=@unsafe{sum as usize};
+ let mut i:usize=0;
+ while i<n{
+  let len:f32=span(l,i);
+  let kind:usize=lk(l,i) as usize;
+  let slot:usize=(lt(l,i) as usize)+1;
+  sf(s,0,gf(s,0)+len/gf(v,kind));
+  sf(s,slot,gf(s,slot)+len*h*(gf(w,kind)-0.214602f32*h)/2.405282f32);
+  i=i+1;
+ }
+}
+// Filament changes and slots in use. out: changes, last slot + 1, four flags.
+pub fn vig_changes(lines:*const u8,n:usize,out:*mut usize){
+ let l:usize=@unsafe{lines as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut i:usize=0;
+ while i<n{
+  let slot:usize=(lt(l,i) as usize)+1;
+  if gu(o,1)!=0 && gu(o,1)!=slot{su(o,0,gu(o,0)+1);}
+  su(o,1,slot);
+  su(o,slot+1,1);
+  i=i+1;
+ }
+}
+
+// Views of a layer for the screen.
+// Six floats per line: both ends, kind and slot.
+pub fn vig_records(lines:*const u8,n:usize,out:*mut f32){
+ let l:usize=@unsafe{lines as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut i:usize=0;
+ while i<n{
+  let mut k:usize=0;
+  while k<4{sf(o,i*6+k,lf(l,i,k));k=k+1;}
+  sf(o,i*6+4,lk(l,i) as f32);
+  sf(o,i*6+5,lt(l,i) as f32);
+  i=i+1;
+ }
+}
+fn hundredths(out:usize,i:usize,v:f32){
+ let q:usize=index(plan.roundf(v*100.0f32),65535);
+ sb(out,i*2,(q&255) as i32);
+ sb(out,i*2+1,(q>>8) as i32);
+}
+// Eight 16-bit values per line for the simulation, in hundredths of a millimetre.
+pub fn vig_replay(lines:*const u8,n:usize,z:f32,h:f32,widths:*const f32,out:*mut u8){
+ let l:usize=@unsafe{lines as usize};
+ let w:usize=@unsafe{widths as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut i:usize=0;
+ while i<n{
+  let at:usize=i*8;
+  let mut k:usize=0;
+  while k<4{hundredths(o,at+k,lf(l,i,k));k=k+1;}
+  hundredths(o,at+4,z);
+  hundredths(o,at+5,h);
+  hundredths(o,at+6,gf(w,lk(l,i) as usize));
+  sb(o,at*2+14,lk(l,i)+8*lt(l,i));
+  sb(o,at*2+15,0);
+  i=i+1;
+ }
+}
+// Support lines as pairs of 3D points.
+pub fn vig_props(lines:*const u8,n:usize,z:f32,out:*mut f32)->usize{
+ let l:usize=@unsafe{lines as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut found:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  if lk(l,i)>=4{
+   if o!=0{
+    sf(o,found*6,lf(l,i,0));sf(o,found*6+1,lf(l,i,1));sf(o,found*6+2,z);
+    sf(o,found*6+3,lf(l,i,2));sf(o,found*6+4,lf(l,i,3));sf(o,found*6+5,z);
+   }
+   found=found+1;
+  }
+  i=i+1;
+ }
+ found
+}
+// Simulation G-code for one layer, without any machine commands.
+// p: 0 width times height, 1 retract length, 2 retract feed, 3 travel feed,
+//  4 minimum travel for retraction, 5.. speed per kind, 11.. flow per slot,
+//  15.. volumetric limit per slot, 19.. filament diameter per slot.
+// s: x, y, position known, slot in use + 1. Writes at most 240 bytes per line.
+pub fn vig_sim(lines:*const u8,n:usize,p:*const f32,state:*mut f32,out:*mut u8)->usize{
+ let l:usize=@unsafe{lines as usize};
+ let q:usize=@unsafe{p as usize};
+ let s:usize=@unsafe{state as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut at:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  let slot:usize=lt(l,i) as usize;
+  let ax:f32=lf(l,i,0);
+  let ay:f32=lf(l,i,1);
+  let bx:f32=lf(l,i,2);
+  let by:f32=lf(l,i,3);
+  if gf(s,3)!=((slot+1) as f32){
+   sf(s,3,(slot+1) as f32);
+   at=two(o,at,59,32);
+   at=two(o,at,65,77);
+   at=two(o,at,83,32);
+   at=two(o,at,49+(slot as i32),10);
+   at=two(o,at,84,48+(slot as i32));
+   sb(o,at,10);at=at+1;
+  }
+  let known:f32=gf(s,2);
+  if known==0.0f32 || gf(s,0)!=ax || gf(s,1)!=ay{
+   let mut far:f32=0.0f32;
+   if known!=0.0f32{far=between(gf(s,0),gf(s,1),ax,ay);}
+   let mut pull:i32=0;
+   if far>gf(q,4) && gf(q,1)>0.0f32{pull=1;}
+   if pull==1{
+    at=go(o,at,69);
+    sb(o,at,45);
+    at=digits(o,at+1,gf(q,1),4);
+    at=feed(o,at,gf(q,2));
+   }
+   let from:usize=at;
+   at=goxy(o,at,ax,ay);
+   sb(o,from+1,48);
+   at=feed(o,at,gf(q,3));
+   if pull==1{
+    at=go(o,at,69);
+    at=digits(o,at,gf(q,1),4);
+    at=feed(o,at,gf(q,2));
+   }
+  }
+  let area:f32=gf(q,0)*gf(q,11+slot);
+  let v:f32=minf(gf(q,5+(lk(l,i) as usize)),gf(q,15+slot)/area);
+  let r:f32=gf(q,19+slot)*0.5f32;
+  at=goxy(o,at,bx,by);
+  at=two(o,at,32,69);
+  at=digits(o,at,span(l,i)*area/(3.1415927f32*(r*r)),6);
+  at=feed(o,at,v*60.0f32);
+  sf(s,0,bx);sf(s,1,by);sf(s,2,1.0f32);
+  i=i+1;
+ }
+ at
+}

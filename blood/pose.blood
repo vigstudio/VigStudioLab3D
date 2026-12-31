@@ -1,0 +1,425 @@
+
+// ---------------------------------------------------------------------------
+// Posing. Cells of a coarse grid inside the solid are joined by springs that let
+// every cell turn but resist stretching. The surface then follows the cells.
+// Numbers the cells touched by the surface or inside it, from 1, in ids.
+pub fn vig_cells(v:*const f32,nv:usize,idx:*const u32,tris:usize,nx:usize,ny:usize,nz:usize,ids:*mut u32)->usize{
+ let p:usize=@unsafe{v as usize};
+ let t:usize=@unsafe{idx as usize};
+ let o:usize=@unsafe{ids as usize};
+ let all:usize=nx*ny*nz;
+ let g:usize=take(all);
+ let c:usize=take(all);
+ let none:usize=take(tris/8+1);
+ fill(g,all);fill(c,all);
+ kfill(p,t,tris,g,nx,ny,nz);
+ kpaint(p,t,tris,none,c,nx,ny,nz);
+ let mut i:usize=0;
+ while i<nv{su(c,kcell(mx(p,i,0),mx(p,i,1),mx(p,i,2),nx,ny,nz),1);i=i+1;}
+ let mut n:usize=0;
+ i=0;
+ while i<all{
+  if gu(g,i)>0 || gu(c,i)>0{n=n+1;s32(o,i,n as u32);}else{s32(o,i,0u32);}
+  i=i+1;
+ }
+ give(g);give(c);give(none);
+ n
+}
+// Offset of neighbour k of 27 from a cell, as a cell number.
+fn qnear(at:usize,k:usize,nx:usize,ny:usize)->usize{
+ at+(k/9)*nx*ny+((k/3)%3)*nx+k%3-nx*ny-nx-1
+}
+// Middle of every cell, and its up to 26 neighbours; n marks an empty place.
+pub fn vig_links(ids:*const u32,nx:usize,ny:usize,nz:usize,n:usize,rest:*mut f64,near:*mut u32){
+ let o:usize=@unsafe{ids as usize};
+ let r:usize=@unsafe{rest as usize};
+ let l:usize=@unsafe{near as usize};
+ let mut at:usize=0;
+ while at<nx*ny*nz{
+  let own:usize=gi(o,at);
+  if own>0{
+   let i:usize=own-1;
+   sd(r,i*3,((at%nx) as f64)+0.5f64);
+   sd(r,i*3+1,(((at/nx)%ny) as f64)+0.5f64);
+   sd(r,i*3+2,((at/(nx*ny)) as f64)+0.5f64);
+   let mut k:usize=0;
+   let mut m:usize=0;
+   while k<27{
+    if k!=13{
+     let j:usize=gi(o,qnear(at,k,nx,ny));
+     if j>0{s32(l,i*26+m,(j-1) as u32);m=m+1;}
+    }
+    k=k+1;
+   }
+   while m<26{s32(l,i*26+m,n as u32);m=m+1;}
+  }
+  at=at+1;
+ }
+}
+// Shortest way through the cells from those with distance 0; the rest start huge.
+pub fn vig_spread(rest:*const f64,near:*const u32,n:usize,dist:*mut f64){
+ let r:usize=@unsafe{rest as usize};
+ let l:usize=@unsafe{near as usize};
+ let d:usize=@unsafe{dist as usize};
+ let queue:usize=take(n+1);
+ let waits:usize=take(n+1);
+ fill(waits,n+1);
+ let mut head:usize=0;
+ let mut len:usize=0;
+ let mut i:usize=0;
+ while i<n{if gd(d,i)==0.0f64{su(queue,len,i);len=len+1;su(waits,i,1);} i=i+1;}
+ while len>0{
+  let a:usize=gu(queue,head);
+  head=head+1;if head==n{head=0;}
+  len=len-1;su(waits,a,0);
+  let mut k:usize=0;
+  while k<26{
+   let b:usize=gi(l,a*26+k);
+   if b<n{
+    let w:f64=gd(d,a)+shape.sqrt(qfar(r,a,b));
+    if w+0.000001f64<gd(d,b){
+     sd(d,b,w);
+     if gu(waits,b)==0{su(waits,b,1);su(queue,(head+len)%n,b);len=len+1;}
+    }
+   }
+   k=k+1;
+  }
+ }
+ give(queue);give(waits);
+}
+fn qfar(r:usize,a:usize,b:usize)->f64{
+ let x:f64=gd(r,a*3)-gd(r,b*3);
+ let y:f64=gd(r,a*3+1)-gd(r,b*3+1);
+ let z:f64=gd(r,a*3+2)-gd(r,b*3+2);
+ x*x+y*y+z*z
+}
+// Rotation matrix of the quaternion x y z w at q.
+fn qmat(q:usize,m:usize){
+ let x:f64=gd(q,0);let y:f64=gd(q,1);let z:f64=gd(q,2);let w:f64=gd(q,3);
+ sd(m,0,1.0f64-2.0f64*(y*y+z*z));sd(m,1,2.0f64*(x*y-w*z));sd(m,2,2.0f64*(x*z+w*y));
+ sd(m,3,2.0f64*(x*y+w*z));sd(m,4,1.0f64-2.0f64*(x*x+z*z));sd(m,5,2.0f64*(y*z-w*x));
+ sd(m,6,2.0f64*(x*z-w*y));sd(m,7,2.0f64*(y*z+w*x));sd(m,8,1.0f64-2.0f64*(x*x+y*y));
+}
+// Turn q towards the rotation nearest to a, whose rows are x y z. Starting from the
+// last answer keeps cells in thin places from spinning.
+fn qturn(a:usize,q:usize,m:usize){
+ let mut round:usize=0;
+ while round<4{
+  qmat(q,m);
+  let mut ox:f64=0.0f64;
+  let mut oy:f64=0.0f64;
+  let mut oz:f64=0.0f64;
+  let mut s:f64=0.0f64;
+  let mut k:usize=0;
+  while k<3{
+   let rx:f64=gd(m,k);let ry:f64=gd(m,3+k);let rz:f64=gd(m,6+k);
+   let ax:f64=gd(a,k);let ay:f64=gd(a,3+k);let az:f64=gd(a,6+k);
+   ox=ox+ry*az-rz*ay;oy=oy+rz*ax-rx*az;oz=oz+rx*ay-ry*ax;
+   s=s+rx*ax+ry*ay+rz*az;
+   k=k+1;
+  }
+  let f:f64=0.5f64/(absd(s)+0.000000001f64);
+  ox=ox*f;oy=oy*f;oz=oz*f;
+  let big:f64=shape.sqrt(ox*ox+oy*oy+oz*oz);
+  // A half turn away the first step would be wild.
+  if big>0.7f64{ox=ox*0.7f64/big;oy=oy*0.7f64/big;oz=oz*0.7f64/big;}
+  let x:f64=gd(q,0);let y:f64=gd(q,1);let z:f64=gd(q,2);let w:f64=gd(q,3);
+  let nx:f64=x+ox*w+oy*z-oz*y;
+  let ny:f64=y+oy*w+oz*x-ox*z;
+  let nz:f64=z+oz*w+ox*y-oy*x;
+  let nw:f64=w-ox*x-oy*y-oz*z;
+  let l:f64=1.0f64/shape.sqrt(nx*nx+ny*ny+nz*nz+nw*nw);
+  sd(q,0,nx*l);sd(q,1,ny*l);sd(q,2,nz*l);sd(q,3,nw*l);
+  if big<0.0001f64{round=4;}
+  round=round+1;
+ }
+}
+fn qweight(r:usize,a:usize,b:usize)->f64{
+ 1.0f64/qfar(r,a,b)
+}
+// Best turn of each cell from..to for the present places x.
+pub fn vig_turns(rest:*const f64,near:*const u32,hold:*const u8,n:usize,x:*const f64,q:*mut f64,from:usize,to:usize){
+ let r:usize=@unsafe{rest as usize};
+ let l:usize=@unsafe{near as usize};
+ let h:usize=@unsafe{hold as usize};
+ let p:usize=@unsafe{x as usize};
+ let o:usize=@unsafe{q as usize};
+ let a:usize=take(9);
+ let m:usize=take(9);
+ let mut i:usize=from;
+ while i<to{
+  if gb(h,i)==0{
+   let mut k:usize=0;
+   while k<9{sd(a,k,0.0f64);k=k+1;}
+   k=0;
+   while k<26{
+    let j:usize=gi(l,i*26+k);
+    if j<n{
+     let w:f64=qweight(r,i,j);
+     let rx:f64=(gd(r,j*3)-gd(r,i*3))*w;
+     let ry:f64=(gd(r,j*3+1)-gd(r,i*3+1))*w;
+     let rz:f64=(gd(r,j*3+2)-gd(r,i*3+2))*w;
+     let mut c:usize=0;
+     while c<3{
+      let e:f64=gd(p,j*3+c)-gd(p,i*3+c);
+      sd(a,c*3,gd(a,c*3)+e*rx);sd(a,c*3+1,gd(a,c*3+1)+e*ry);sd(a,c*3+2,gd(a,c*3+2)+e*rz);
+      c=c+1;
+     }
+    }
+    k=k+1;
+   }
+   qturn(a,o+i*32,m);
+  }
+  i=i+1;
+ }
+ give(a);give(m);
+}
+// Places of the free cells for fixed turns, by conjugate gradients. hold: 0 free,
+// else fixed. Returns the largest move of a cell.
+pub fn vig_places(rest:*const f64,near:*const u32,hold:*const u8,n:usize,x:*mut f64,q:*const f64,rounds:usize)->f64{
+ let r:usize=@unsafe{rest as usize};
+ let l:usize=@unsafe{near as usize};
+ let h:usize=@unsafe{hold as usize};
+ let p:usize=@unsafe{x as usize};
+ let o:usize=@unsafe{q as usize};
+ let list:usize=take(n+1);
+ let rot:usize=take(n*9);
+ let res:usize=take(n*3);
+ let dir:usize=take(n*3);
+ let map:usize=take(n*3);
+ let sum:usize=take(n);
+ let old:usize=take(n*3);
+ let wt:usize=take(n*26);
+ let mut free:usize=0;
+ let mut i:usize=0;
+ while i<n{
+  qmat(o+i*32,rot+i*72);
+  let mut c:usize=0;
+  while c<3{sd(dir,i*3+c,0.0f64);sd(old,i*3+c,gd(p,i*3+c));c=c+1;}
+  if gb(h,i)==0{su(list,free,i);free=free+1;}
+  i=i+1;
+ }
+ let zz:usize=take(3);
+ i=0;
+ while i<3{sd(zz,i,0.0f64);i=i+1;}
+ let mut u:usize=0;
+ while u<free{
+  let a:usize=gu(list,u);
+  let mut s:f64=0.0f64;
+  let mut ex:f64=0.0f64;
+  let mut ey:f64=0.0f64;
+  let mut ez:f64=0.0f64;
+  let ma:usize=rot+a*72;
+  let mut k:usize=0;
+  while k<26{
+   let b:usize=gi(l,a*26+k);
+   if b<n{
+    let w:f64=qweight(r,a,b);
+    sd(wt,u*26+k,w);
+    let mb:usize=rot+b*72;
+    let dx:f64=(gd(r,a*3)-gd(r,b*3))*0.5f64;
+    let dy:f64=(gd(r,a*3+1)-gd(r,b*3+1))*0.5f64;
+    let dz:f64=(gd(r,a*3+2)-gd(r,b*3+2))*0.5f64;
+    s=s+w;
+    ex=ex+w*((gd(ma,0)+gd(mb,0))*dx+(gd(ma,1)+gd(mb,1))*dy+(gd(ma,2)+gd(mb,2))*dz-gd(p,a*3)+gd(p,b*3));
+    ey=ey+w*((gd(ma,3)+gd(mb,3))*dx+(gd(ma,4)+gd(mb,4))*dy+(gd(ma,5)+gd(mb,5))*dz-gd(p,a*3+1)+gd(p,b*3+1));
+    ez=ez+w*((gd(ma,6)+gd(mb,6))*dx+(gd(ma,7)+gd(mb,7))*dy+(gd(ma,8)+gd(mb,8))*dz-gd(p,a*3+2)+gd(p,b*3+2));
+   }
+   k=k+1;
+  }
+  if s==0.0f64{s=1.0f64;}
+  sd(sum,a,s);
+  sd(res,a*3,ex);sd(res,a*3+1,ey);sd(res,a*3+2,ez);
+  sd(dir,a*3,ex/s);sd(dir,a*3+1,ey/s);sd(dir,a*3+2,ez/s);
+  sd(zz,0,gd(zz,0)+ex*ex/s);sd(zz,1,gd(zz,1)+ey*ey/s);sd(zz,2,gd(zz,2)+ez*ez/s);
+  u=u+1;
+ }
+ let goal:f64=(gd(zz,0)+gd(zz,1)+gd(zz,2))*0.000001f64+0.000000000001f64;
+ let mut round:usize=0;
+ while round<rounds && gd(zz,0)+gd(zz,1)+gd(zz,2)>goal{
+  let mut dx:f64=0.0f64;
+  let mut dy:f64=0.0f64;
+  let mut dz:f64=0.0f64;
+  u=0;
+  while u<free{
+   let a:usize=gu(list,u);
+   let s:f64=gd(sum,a);
+   let px:f64=gd(dir,a*3);
+   let py:f64=gd(dir,a*3+1);
+   let pz:f64=gd(dir,a*3+2);
+   let mut ex:f64=px*s;
+   let mut ey:f64=py*s;
+   let mut ez:f64=pz*s;
+   let mut k:usize=0;
+   while k<26{
+    let b:usize=gi(l,a*26+k);
+    if b<n{
+     let w:f64=gd(wt,u*26+k);
+     ex=ex-w*gd(dir,b*3);ey=ey-w*gd(dir,b*3+1);ez=ez-w*gd(dir,b*3+2);
+    }
+    k=k+1;
+   }
+   sd(map,a*3,ex);sd(map,a*3+1,ey);sd(map,a*3+2,ez);
+   dx=dx+ex*px;dy=dy+ey*py;dz=dz+ez*pz;
+   u=u+1;
+  }
+  let sx:f64=qratio(gd(zz,0),dx);
+  let sy:f64=qratio(gd(zz,1),dy);
+  let sz:f64=qratio(gd(zz,2),dz);
+  let mut fx:f64=0.0f64;
+  let mut fy:f64=0.0f64;
+  let mut fz:f64=0.0f64;
+  u=0;
+  while u<free{
+   let a:usize=gu(list,u);
+   let s:f64=gd(sum,a);
+   sd(p,a*3,gd(p,a*3)+sx*gd(dir,a*3));
+   sd(p,a*3+1,gd(p,a*3+1)+sy*gd(dir,a*3+1));
+   sd(p,a*3+2,gd(p,a*3+2)+sz*gd(dir,a*3+2));
+   let ex:f64=gd(res,a*3)-sx*gd(map,a*3);
+   let ey:f64=gd(res,a*3+1)-sy*gd(map,a*3+1);
+   let ez:f64=gd(res,a*3+2)-sz*gd(map,a*3+2);
+   sd(res,a*3,ex);sd(res,a*3+1,ey);sd(res,a*3+2,ez);
+   fx=fx+ex*ex/s;fy=fy+ey*ey/s;fz=fz+ez*ez/s;
+   u=u+1;
+  }
+  let bx:f64=qratio(fx,gd(zz,0));
+  let by:f64=qratio(fy,gd(zz,1));
+  let bz:f64=qratio(fz,gd(zz,2));
+  u=0;
+  while u<free{
+   let a:usize=gu(list,u);
+   let s:f64=gd(sum,a);
+   sd(dir,a*3,gd(res,a*3)/s+bx*gd(dir,a*3));
+   sd(dir,a*3+1,gd(res,a*3+1)/s+by*gd(dir,a*3+1));
+   sd(dir,a*3+2,gd(res,a*3+2)/s+bz*gd(dir,a*3+2));
+   u=u+1;
+  }
+  sd(zz,0,fx);sd(zz,1,fy);sd(zz,2,fz);
+  round=round+1;
+ }
+ let mut far:f64=0.0f64;
+ u=0;
+ while u<free{far=maxd(far,qmoved(p,old,gu(list,u)));u=u+1;}
+ give(list);give(rot);give(res);give(dir);give(map);give(sum);give(old);give(zz);give(wt);
+ shape.sqrt(far)
+}
+fn qratio(a:f64,b:f64)->f64{if b>0.0f64{return a/b;} 0.0f64}
+fn qmoved(p:usize,o:usize,a:usize)->f64{
+ let x:f64=gd(p,a*3)-gd(o,a*3);
+ let y:f64=gd(p,a*3+1)-gd(o,a*3+1);
+ let z:f64=gd(p,a*3+2)-gd(o,a*3+2);
+ x*x+y*y+z*z
+}
+// Carry points along with the cells around them. Only cells that touch the point's
+// own cell inside its block of eight count, so nearby limbs do not pull each other.
+pub fn vig_carry(v:*const f32,n:usize,ids:*const u32,nx:usize,ny:usize,nz:usize,rest:*const f64,x:*const f64,q:*const f64,out:*mut f32){
+ let p:usize=@unsafe{v as usize};
+ let g:usize=@unsafe{ids as usize};
+ let r:usize=@unsafe{rest as usize};
+ let y:usize=@unsafe{x as usize};
+ let t:usize=@unsafe{q as usize};
+ let o:usize=@unsafe{out as usize};
+ let m:usize=take(9);
+ let mut i:usize=0;
+ while i<n{
+  let a:f64=mx(p,i,0);
+  let b:f64=mx(p,i,1);
+  let c:f64=mx(p,i,2);
+  let ia:usize=kclip(a-0.5f64,nx);
+  let ib:usize=kclip(b-0.5f64,ny);
+  let ic:usize=kclip(c-0.5f64,nz);
+  let fa:f64=a-0.5f64-(ia as f64);
+  let fb:f64=b-0.5f64-(ib as f64);
+  let fc:f64=c-0.5f64-(ic as f64);
+  let own:usize=qbit(a,ia)+2*qbit(b,ib)+4*qbit(c,ic);
+  let base:usize=(ic*ny+ib)*nx+ia;
+  // Cells of the block joined to the own one over a shared side.
+  let mut on:usize=0;
+  let mut grew:usize=1;
+  let mut set:usize=qpow(own);
+  while grew==1{
+   grew=0;
+   let mut k:usize=0;
+   while k<8{
+    if (set/qpow(k))%2==0 && gi(g,qcorner(base,k,nx,ny))>0{
+     if (set/qpow(qflip(k,1)))%2==1 || (set/qpow(qflip(k,2)))%2==1 || (set/qpow(qflip(k,4)))%2==1{set=set+qpow(k);grew=1;}
+    }
+    k=k+1;
+   }
+  }
+  let mut sx:f64=0.0f64;
+  let mut sy:f64=0.0f64;
+  let mut sz:f64=0.0f64;
+  let mut s:f64=0.0f64;
+  while on<8{
+   if (set/qpow(on))%2==1{
+    let id:usize=gi(g,qcorner(base,on,nx,ny));
+    if id>0{
+     let j:usize=id-1;
+     let w:f64=qside(fa,on%2)*qside(fb,(on/2)%2)*qside(fc,on/4);
+     if w>0.0f64{
+      qmat(t+j*32,m);
+      let dx:f64=a-gd(r,j*3);
+      let dy:f64=b-gd(r,j*3+1);
+      let dz:f64=c-gd(r,j*3+2);
+      sx=sx+w*(gd(y,j*3)+gd(m,0)*dx+gd(m,1)*dy+gd(m,2)*dz);
+      sy=sy+w*(gd(y,j*3+1)+gd(m,3)*dx+gd(m,4)*dy+gd(m,5)*dz);
+      sz=sz+w*(gd(y,j*3+2)+gd(m,6)*dx+gd(m,7)*dy+gd(m,8)*dz);
+      s=s+w;
+     }
+    }
+   }
+   on=on+1;
+  }
+  if s>0.0f64{sf(o,i*3,(sx/s) as f32);sf(o,i*3+1,(sy/s) as f32);sf(o,i*3+2,(sz/s) as f32);}
+  else{sf(o,i*3,a as f32);sf(o,i*3+1,b as f32);sf(o,i*3+2,c as f32);}
+  i=i+1;
+ }
+ give(m);
+}
+fn qbit(x:f64,i:usize)->usize{if x>=((i+1) as f64){return 1;} 0}
+fn qpow(k:usize)->usize{let mut p:usize=1;let mut i:usize=0;while i<k{p=p*2;i=i+1;} p}
+fn qflip(k:usize,bit:usize)->usize{if (k/bit)%2==1{return k-bit;} k+bit}
+fn qside(f:f64,hi:usize)->f64{if hi==1{return f;} 1.0f64-f}
+fn qcorner(base:usize,k:usize,nx:usize,ny:usize)->usize{base+k%2+((k/2)%2)*nx+(k/4)*nx*ny}
+// Lean of a stiff lump held at one point, so that it best meets the cells around it.
+pub fn vig_lean(rest:*const f64,near:*const u32,grip:*const u32,id:usize,cells:*const u32,count:usize,n:usize,x:*const f64,at:*const f64,to:*const f64,q:*mut f64){
+ let r:usize=@unsafe{rest as usize};
+ let l:usize=@unsafe{near as usize};
+ let g:usize=@unsafe{grip as usize};
+ let list:usize=@unsafe{cells as usize};
+ let p:usize=@unsafe{x as usize};
+ let s:usize=@unsafe{at as usize};
+ let t:usize=@unsafe{to as usize};
+ let o:usize=@unsafe{q as usize};
+ let a:usize=take(9);
+ let m:usize=take(9);
+ let mut k:usize=0;
+ while k<9{sd(a,k,0.0f64);k=k+1;}
+ let mut u:usize=0;
+ while u<count{
+  let i:usize=gi(list,u);
+  k=0;
+  while k<26{
+   let j:usize=gi(l,i*26+k);
+   if j<n{
+    if gi(g,j)!=id{
+     let w:f64=qweight(r,i,j);
+     let mut c:usize=0;
+     while c<3{
+      let e:f64=(gd(p,j*3+c)-gd(t,c))*w;
+      sd(a,c*3,gd(a,c*3)+e*(gd(r,j*3)-gd(s,0)));
+      sd(a,c*3+1,gd(a,c*3+1)+e*(gd(r,j*3+1)-gd(s,1)));
+      sd(a,c*3+2,gd(a,c*3+2)+e*(gd(r,j*3+2)-gd(s,2)));
+      c=c+1;
+     }
+    }
+   }
+   k=k+1;
+  }
+  u=u+1;
+ }
+ qturn(a,o,m);
+ give(a);give(m);
+}

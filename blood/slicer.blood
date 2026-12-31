@@ -1,0 +1,821 @@
+
+// ---------------------------------------------------------------------------
+// Slicer masks. One byte per cell and one row table entry per layer.
+// Bits: 1 solid footprint, 2 interior, 4 skin, 8 support, 16 interface,
+// 32+64 AMS slot on model cells. Bit 128 is a temporary mark.
+// Buffers are passed as addresses. src/blood.rs checks every length first.
+bridge "C" slicer {
+ fn malloc(bytes:usize)->*mut u8;
+ fn free(p:*mut u8);
+ fn floorf(x:f32)->f32;
+}
+fn gb(p:usize,i:usize)->i32{
+ let q:*const u8=@unsafe{(p+i) as *const u8};
+ let v:u8=@unsafe{*q};
+ (v as i32)&255
+}
+fn sb(p:usize,i:usize,v:i32){
+ let q:*mut u8=@unsafe{(p+i) as *mut u8};
+ @unsafe{*q=(v as u8);}
+}
+fn gu(p:usize,i:usize)->usize{
+ let q:*const usize=@unsafe{(p+i*8) as *const usize};
+ @unsafe{*q}
+}
+fn su(p:usize,i:usize,v:usize){
+ let q:*mut usize=@unsafe{(p+i*8) as *mut usize};
+ @unsafe{*q=v;}
+}
+fn gf(p:usize,i:usize)->f32{
+ let q:*const f32=@unsafe{(p+i*4) as *const f32};
+ @unsafe{*q}
+}
+fn sf(p:usize,i:usize,v:f32){
+ let q:*mut f32=@unsafe{(p+i*4) as *mut f32};
+ @unsafe{*q=v;}
+}
+// Extrusion lines are 20 bytes: ax, ay, bx, by as f32, then kind and slot bytes.
+fn lf(l:usize,i:usize,k:usize)->f32{gf(l+i*20,k)}
+fn lk(l:usize,i:usize)->i32{gb(l,i*20+16)}
+fn lt(l:usize,i:usize)->i32{gb(l,i*20+17)}
+fn draw(l:usize,i:usize,ax:f32,ay:f32,bx:f32,by:f32,kind:i32,slot:i32){
+ let p:usize=l+i*20;
+ sf(p,0,ax);sf(p,1,ay);sf(p,2,bx);sf(p,3,by);
+ sb(p,16,kind);sb(p,17,slot);sb(p,18,0);sb(p,19,0);
+}
+fn fill(p:usize,n:usize){
+ let mut i:usize=0;
+ while i<n{su(p,i,0);i=i+1;}
+}
+// Clamp before converting: a negative or huge float to integer is undefined.
+fn index(x:f32,limit:usize)->usize{
+ if x>0.0f32{
+  if x>=(limit as f32){return limit;}
+  return x as usize;
+ }
+ 0
+}
+fn lower(a:usize,b:usize)->usize{if a<b{return a;} b}
+fn minf(a:f32,b:f32)->f32{if a<b{return a;} b}
+fn maxf(a:f32,b:f32)->f32{if a>b{return a;} b}
+// Left, right, previous row, next row. Returns area when outside the grid.
+fn beside(k:usize,d:usize,nx:usize,area:usize)->usize{
+ if d==0{if k%nx==0{return area;} return k-1;}
+ if d==1{if k%nx+1==nx{return area;} return k+1;}
+ if d==2{if k<nx{return area;} return k-nx;}
+ if k+nx>=area{return area;}
+ k+nx
+}
+fn close(mask:usize,nx:usize,ny:usize,i:usize,r:usize)->i32{
+ if gb(mask,i)&1!=0{return 1;}
+ if r==0{return 0;}
+ let cx:usize=i%nx;
+ let cy:usize=i/nx;
+ let mut y:usize=0;
+ if cy>r{y=cy-r;}
+ let y1:usize=lower(cy+r,ny-1);
+ let x1:usize=lower(cx+r,nx-1);
+ let mut x0:usize=0;
+ if cx>r{x0=cx-r;}
+ while y<=y1{
+  let mut dy:usize=y-lower(y,cy);
+  if y<cy{dy=cy-y;}
+  let mut x:usize=x0;
+  while x<=x1{
+   if gb(mask,y*nx+x)&1!=0{
+    let mut dx:usize=x-lower(x,cx);
+    if x<cx{dx=cx-x;}
+    if dx*dx+dy*dy<=r*r{return 1;}
+   }
+   x=x+1;
+  }
+  y=y+1;
+ }
+ 0
+}
+// Scan conversion with half-open intersections preserves holes. Points are
+// millimetre XY pairs, lens holds the size of each closed path.
+// Returns 0 when scratch memory is unavailable.
+pub fn vig_raster(pts:*const f32,lens:*const usize,paths:usize,ox:f32,oy:f32,w:f32,nx:usize,rows:usize,mask:*mut u8,bit:i32)->i32{
+ let p:usize=@unsafe{pts as usize};
+ let sizes:usize=@unsafe{lens as usize};
+ let m:usize=@unsafe{mask as usize};
+ let ends:usize=@unsafe{slicer.malloc((rows+1)*8) as usize};
+ if ends==0{return 0;}
+ fill(ends,rows+1);
+ let mut hits:usize=0;
+ let mut pass:usize=0;
+ // The first pass counts crossings. The second pass stores them.
+ while pass<2{
+  if pass==1{
+   let mut y:usize=0;
+   let mut sum:usize=0;
+   while y<rows{let c:usize=gu(ends,y);su(ends,y,sum);sum=sum+c;y=y+1;}
+   hits=@unsafe{slicer.malloc(sum*4+4) as usize};
+   if hits==0{@unsafe{slicer.free(ends as *mut u8);} return 0;}
+  }
+  let mut path:usize=0;
+  let mut base:usize=0;
+  while path<paths{
+   let n:usize=gu(sizes,path);
+   let mut j:usize=0;
+   while j<n{
+    let mut k:usize=j+1;
+    if k==n{k=0;}
+    let mut ax:f32=(gf(p,2*(base+j))-ox)/w;
+    let mut ay:f32=(gf(p,2*(base+j)+1)-oy)/w;
+    let mut bx:f32=(gf(p,2*(base+k))-ox)/w;
+    let mut by:f32=(gf(p,2*(base+k)+1)-oy)/w;
+    if ay>by{
+     let tx:f32=ax;ax=bx;bx=tx;
+     let ty:f32=ay;ay=by;by=ty;
+    }
+    let mut y:usize=index(math.ceilf(ay),rows);
+    let end:usize=index(math.ceilf(by),rows);
+    while y<end{
+     let at:usize=gu(ends,y);
+     if pass==1{sf(hits,at,ax+(bx-ax)*((y as f32)-ay)/(by-ay));}
+     su(ends,y,at+1);
+     y=y+1;
+    }
+    j=j+1;
+   }
+   base=base+n;
+   path=path+1;
+  }
+  pass=pass+1;
+ }
+ let mut y:usize=0;
+ let mut first:usize=0;
+ while y<rows{
+  let last:usize=gu(ends,y);
+  // Rows hold few crossings, so insertion sort is enough.
+  let mut a:usize=first+1;
+  while a<last{
+   let v:f32=gf(hits,a);
+   let mut b:usize=a;
+   while b>first && gf(hits,b-1)>v{sf(hits,b,gf(hits,b-1));b=b-1;}
+   sf(hits,b,v);
+   a=a+1;
+  }
+  a=first;
+  while a+1<last{
+   let mut x:usize=index(math.ceilf(gf(hits,a)),nx);
+   let end:usize=index(math.ceilf(gf(hits,a+1)),nx);
+   while x<end{sb(m,y*nx+x,gb(m,y*nx+x)|bit);x=x+1;}
+   a=a+2;
+  }
+  first=last;
+  y=y+1;
+ }
+ @unsafe{slicer.free(hits as *mut u8);}
+ @unsafe{slicer.free(ends as *mut u8);}
+ 1
+}
+// Islands of one layer that touch nothing below. cells receives them back to
+// back, ends the end offset of each. Overlapping components are discarded.
+pub fn vig_islands(below:*const u8,cur:*const u8,nx:usize,area:usize,layer:usize,seen:*mut usize,cells:*mut usize,ends:*mut usize)->usize{
+ let low:usize=@unsafe{below as usize};
+ let m:usize=@unsafe{cur as usize};
+ let marks:usize=@unsafe{seen as usize};
+ let q:usize=@unsafe{cells as usize};
+ let e:usize=@unsafe{ends as usize};
+ let mut found:usize=0;
+ let mut start:usize=0;
+ let mut j:usize=0;
+ while j<area{
+  if gb(m,j)&1!=0 && gu(marks,j)!=layer{
+   let mut n:usize=start;
+   let mut size:usize=start+1;
+   let mut overlaps:i32=0;
+   su(q,start,j);su(marks,j,layer);
+   while n<size{
+    let k:usize=gu(q,n);
+    n=n+1;
+    if gb(low,k)&1!=0{overlaps=1;}
+    let mut d:usize=0;
+    while d<4{
+     let l:usize=beside(k,d,nx,area);
+     if l<area && gu(marks,l)!=layer && gb(m,l)&1!=0{
+      su(marks,l,layer);su(q,size,l);size=size+1;
+     }
+     d=d+1;
+    }
+   }
+   if overlaps==0{su(e,found,size);found=found+1;start=size;}
+  }
+  j=j+1;
+ }
+ found
+}
+// Mark bottom skins. run counts solid layers directly below each cell.
+pub fn vig_bottom_skin(rows:*const usize,count:usize,area:usize,run:*mut usize,bottom:usize){
+ let table:usize=@unsafe{rows as usize};
+ let r:usize=@unsafe{run as usize};
+ fill(r,area);
+ let mut i:usize=0;
+ while i<count{
+  let m:usize=gu(table,i);
+  let mut j:usize=0;
+  while j<area{
+   let b:i32=gb(m,j);
+   if b&1!=0{
+    let n:usize=gu(r,j);
+    if n<bottom{sb(m,j,b|4);}
+    su(r,j,n+1);
+   }else{su(r,j,0);}
+   j=j+1;
+  }
+  i=i+1;
+ }
+}
+// Flag (bit 8 on model cells) flat ceilings short enough to print as a bridge:
+// closed regions with nothing right below whose whole rim rests on the layer
+// under it. Only a region up to `limit` cells across, and half as long again,
+// counts. Clears the flag when limit is 0.
+pub fn vig_bridges(rows:*const usize,count:usize,nx:usize,ny:usize,limit:usize,visited:*mut u8,queue:*mut usize){
+ let table:usize=@unsafe{rows as usize};
+ let seen:usize=@unsafe{visited as usize};
+ let q:usize=@unsafe{queue as usize};
+ let area:usize=nx*ny;
+ let mut i:usize=1;
+ while i<count{
+  let m:usize=gu(table,i);
+  let below:usize=gu(table,i-1);
+  let mut j:usize=0;
+  while j<area{
+   sb(seen,j,0);
+   let b:i32=gb(m,j);
+   if limit==0{if b&9==9{sb(m,j,b-8);}}
+   j=j+1;
+  }
+  j=0;
+  while j<area && limit>0{
+   if gb(seen,j)==0 && gb(m,j)&1!=0 && gb(below,j)&1==0{
+    let mut size:usize=1;
+    let mut at:usize=0;
+    let mut whole:i32=1;
+    let mut x0:usize=j%nx;
+    let mut x1:usize=x0;
+    let mut y1:usize=j/nx;
+    let y0:usize=y1;
+    su(q,0,j);sb(seen,j,1);
+    while at<size{
+     let k:usize=gu(q,at);
+     let x:usize=k%nx;
+     if x<x0{x0=x;}
+     if x>x1{x1=x;}
+     if k/nx>y1{y1=k/nx;}
+     let mut d:usize=0;
+     while d<4{
+      let n:usize=beside(k,d,nx,area);
+      if n>=area{whole=0;}
+      else if gb(m,n)&1==0{whole=0;}
+      else if gb(below,n)&1==0 && gb(seen,n)==0{su(q,size,n);sb(seen,n,1);size=size+1;}
+      d=d+1;
+     }
+     at=at+1;
+    }
+    let w:usize=x1+1-x0;
+    let h:usize=y1+1-y0;
+    let short:usize=lower(w,h);
+    if whole==1 && short<=limit && (w+h-short)*2<=limit*3{
+     at=0;
+     while at<size{let k:usize=gu(q,at);sb(m,k,gb(m,k)|8);at=at+1;}
+    }
+   }
+   j=j+1;
+  }
+  i=i+1;
+ }
+}
+// Mark top skins and drop support columns from every overhanging cell that is
+// not flagged as a bridge.
+// o: nx, ny, top, support, gap, enforce, critical, reach, xy gap, roof, skip small
+pub fn vig_project(rows:*const usize,count:usize,o:*const usize,run:*mut usize,target:*mut usize){
+ let table:usize=@unsafe{rows as usize};
+ let opt:usize=@unsafe{o as usize};
+ let r:usize=@unsafe{run as usize};
+ let t:usize=@unsafe{target as usize};
+ let nx:usize=gu(opt,0);
+ let ny:usize=gu(opt,1);
+ let top:usize=gu(opt,2);
+ let support:usize=gu(opt,3);
+ let gap:usize=gu(opt,4);
+ let enforce:usize=gu(opt,5);
+ let critical:usize=gu(opt,6);
+ let reach:usize=gu(opt,7);
+ let clear:usize=gu(opt,8);
+ let roof:usize=gu(opt,9);
+ let skip:usize=gu(opt,10);
+ let area:usize=nx*ny;
+ fill(r,area);fill(t,area);
+ let mut i:usize=count;
+ while i>0{
+  i=i-1;
+  let m:usize=gu(table,i);
+  let mut j:usize=0;
+  while j<area{
+   let b:i32=gb(m,j);
+   if b&1!=0{
+    let n:usize=gu(r,j);
+    if n<top{sb(m,j,b|4);}
+    su(r,j,n+1);
+    let mut goal:usize=0;
+    if support!=0 && i>gap && b&8==0{
+     let mut radius:usize=reach;
+     if critical!=0 && radius<3{radius=3;}
+     if i<=enforce || b&128!=0{radius=0;}
+     if close(gu(table,i-1),nx,ny,j,radius)==0{
+      goal=i-gap;
+      if skip!=0 && b&128==0{
+       let mut alone:i32=1;
+       let mut d:usize=0;
+       while d<4{
+        let k:usize=beside(j,d,nx,area);
+        if k<area && gb(m,k)&1!=0{alone=0;}
+        d=d+1;
+       }
+       if alone==1{goal=0;}
+      }
+     }
+    }
+    su(t,j,goal);
+   }else{
+    su(r,j,0);
+    let goal:usize=gu(t,j);
+    if goal>0{
+     if close(m,nx,ny,j,clear)!=0{su(t,j,0);}
+     else if i<goal{
+      if goal-i<=roof{sb(m,j,b|16);}else{sb(m,j,b|8);}
+     }
+    }
+   }
+   j=j+1;
+  }
+ }
+}
+// Give narrow unsupported tips a continuous post instead of isolated dots.
+// Grow in XY through free cells only and keep the gap beneath the model.
+pub fn vig_widen(rows:*const usize,count:usize,nx:usize,ny:usize,radius:usize,gap:usize,clear:usize,ceiling:*mut usize,seeds:*mut usize){
+ let table:usize=@unsafe{rows as usize};
+ let roof:usize=@unsafe{ceiling as usize};
+ let q:usize=@unsafe{seeds as usize};
+ let area:usize=nx*ny;
+ fill(roof,area);
+ let mut i:usize=count;
+ while i>0{
+  i=i-1;
+  let m:usize=gu(table,i);
+  let mut found:usize=0;
+  let mut j:usize=0;
+  while j<area{
+   let b:i32=gb(m,j);
+   if b&1!=0{su(roof,j,i+1);}
+   if b&24!=0{
+    let mut edge:i32=0;
+    let mut d:usize=0;
+    while d<4{
+     let k:usize=beside(j,d,nx,area);
+     if k==area{edge=1;}
+     else if gb(m,k)&24==0{edge=1;}
+     d=d+1;
+    }
+    if edge==1{su(q,found,j*32+((b&24) as usize));found=found+1;}
+   }
+   j=j+1;
+  }
+  let mut s:usize=0;
+  while s<found{
+   let code:usize=gu(q,s);
+   let bits:i32=(code%32) as i32;
+   let at:usize=code/32;
+   let cx:usize=at%nx;
+   let cy:usize=at/nx;
+   let mut y:usize=0;
+   if cy>radius{y=cy-radius;}
+   while y<=lower(cy+radius,ny-1){
+    let mut dy:usize=y-lower(y,cy);
+    if y<cy{dy=cy-y;}
+    let mut x:usize=0;
+    if cx>radius{x=cx-radius;}
+    while x<=lower(cx+radius,nx-1){
+     let mut dx:usize=x-lower(x,cx);
+     if x<cx{dx=cx-x;}
+     if dx*dx+dy*dy<=radius*radius{
+      let k:usize=y*nx+x;
+      let b:i32=gb(m,k);
+      let c:usize=gu(roof,k);
+      if b&25==0 && (c==0 || c>i+gap+1){
+       if close(m,nx,ny,k,clear)==0{sb(m,k,b|bits);}
+      }
+     }
+     x=x+1;
+    }
+    y=y+1;
+   }
+   s=s+1;
+  }
+ }
+}
+// Remove support that stands on the model.
+pub fn vig_from_plate(rows:*const usize,count:usize,area:usize,blocked:*mut usize){
+ let table:usize=@unsafe{rows as usize};
+ let s:usize=@unsafe{blocked as usize};
+ fill(s,area);
+ let mut i:usize=0;
+ while i<count{
+  let m:usize=gu(table,i);
+  let mut j:usize=0;
+  while j<area{
+   let b:i32=gb(m,j);
+   if b&1!=0{su(s,j,1);}
+   if gu(s,j)!=0{sb(m,j,b&231);}
+   j=j+1;
+  }
+  i=i+1;
+ }
+}
+// Open the gap above the model and mark the lower interface with bit 128.
+pub fn vig_landing(rows:*const usize,count:usize,nx:usize,ny:usize,plate:i32,below:usize,layers:usize,first:usize,last:*mut usize){
+ let table:usize=@unsafe{rows as usize};
+ let s:usize=@unsafe{last as usize};
+ let area:usize=nx*ny;
+ fill(s,area);
+ let mut i:usize=0;
+ while i<count{
+  let m:usize=gu(table,i);
+  let mut j:usize=0;
+  while j<area{
+   let mut b:i32=gb(m,j);
+   if b&1!=0{su(s,j,i+1);}
+   else if b&24!=0{
+    if i==0 && close(m,nx,ny,j,first)!=0{b=b&231;}
+    let floor:usize=gu(s,j);
+    if plate==0 && floor!=0{
+     let above:usize=i+1-floor;
+     if above<=below{b=b&231;}
+     else if above<=below+layers{b=(b&247)|144;}
+    }
+    sb(m,j,b);
+   }
+   j=j+1;
+  }
+  i=i+1;
+ }
+}
+// Paint one branch cross-section where the clearance allows it.
+pub fn vig_stem(mask:*mut u8,nx:usize,ny:usize,px:f32,py:f32,r:f32,clear:usize,contact:i32){
+ let m:usize=@unsafe{mask as usize};
+ let mut y:usize=index(math.ceilf(py-r),ny);
+ let y1:usize=lower(index(py+r,ny),ny-1);
+ let x0:usize=index(math.ceilf(px-r),nx);
+ let x1:usize=lower(index(px+r,nx),nx-1);
+ while y<=y1{
+  let dy:f32=(y as f32)-py;
+  let mut x:usize=x0;
+  while x<=x1{
+   let dx:f32=(x as f32)-px;
+   if dx*dx+dy*dy<=r*r{
+    let j:usize=y*nx+x;
+    if close(m,nx,ny,j,clear)==0{
+     let b:i32=gb(m,j);
+     if contact!=0{sb(m,j,(b&247)|16);}
+     else if b&16==0{sb(m,j,b|8);}
+    }
+   }
+   x=x+1;
+  }
+  y=y+1;
+ }
+}
+// Remove disconnected branches. Each needs overlap with a supported island below.
+pub fn vig_prune(rows:*const usize,count:usize,nx:usize,area:usize,plate:i32,held:*mut usize,stack:*mut usize){
+ let table:usize=@unsafe{rows as usize};
+ let low:usize=@unsafe{held as usize};
+ let q:usize=@unsafe{stack as usize};
+ let mut i:usize=0;
+ while i<count{
+  let m:usize=gu(table,i);
+  let mut n:usize=0;
+  let mut j:usize=0;
+  while j<area{
+   let b:i32=gb(m,j);
+   if b&24!=0 && (i==0 || gu(low,j)!=0){sb(m,j,b|128);su(q,n,j);n=n+1;}
+   j=j+1;
+  }
+  while n>0{
+   n=n-1;
+   let k:usize=gu(q,n);
+   let mut d:usize=0;
+   while d<4{
+    let l:usize=beside(k,d,nx,area);
+    if l<area{
+     let b:i32=gb(m,l);
+     if b&24!=0 && b&128==0{sb(m,l,b|128);su(q,n,l);n=n+1;}
+    }
+    d=d+1;
+   }
+  }
+  j=0;
+  while j<area{
+   let mut b:i32=gb(m,j);
+   if b&128==0{b=b&231;}
+   b=b&127;
+   sb(m,j,b);
+   if b&24!=0 || (plate==0 && b&1!=0){su(low,j,1);}else{su(low,j,0);}
+   j=j+1;
+  }
+  i=i+1;
+ }
+}
+// Build one bed-anchored contact column if its whole height clears the model.
+pub fn vig_column(rows:*const usize,top:usize,nx:usize,ny:usize,j:usize,r:usize,clear:usize,first:usize,roof:usize)->i32{
+ let table:usize=@unsafe{rows as usize};
+ let mut i:usize=0;
+ while i<=top{
+  let mut space:usize=clear;
+  if i==0 && first>clear{space=first;}
+  if close(gu(table,i),nx,ny,j,r+space)!=0{return 0;}
+  i=i+1;
+ }
+ let cx:usize=j%nx;
+ let cy:usize=j/nx;
+ i=0;
+ while i<=top{
+  let m:usize=gu(table,i);
+  let mut y:usize=0;
+  if cy>r{y=cy-r;}
+  while y<=lower(cy+r,ny-1){
+   let mut dy:usize=y-lower(y,cy);
+   if y<cy{dy=cy-y;}
+   let mut x:usize=0;
+   if cx>r{x=cx-r;}
+   while x<=lower(cx+r,nx-1){
+    let mut dx:usize=x-lower(x,cx);
+    if x<cx{dx=cx-x;}
+    if dx*dx+dy*dy<=r*r{
+     let k:usize=y*nx+x;
+     let b:i32=gb(m,k);
+     if top-i<roof{sb(m,k,(b&247)|16);}
+     else if b&16==0{sb(m,k,b|8);}
+    }
+    x=x+1;
+   }
+   y=y+1;
+  }
+  i=i+1;
+ }
+ 1
+}
+// Stamp an extrusion centreline on a double-resolution grid.
+pub fn vig_trace(marks:*mut u8,nx:usize,ny:usize,line:*const f32,ox:f32,oy:f32,w:f32,bit:i32){
+ let m:usize=@unsafe{marks as usize};
+ let l:usize=@unsafe{line as usize};
+ let ax:f32=gf(l,0);
+ let ay:f32=gf(l,1);
+ let bx:f32=gf(l,2);
+ let by:f32=gf(l,3);
+ let dx:f32=bx-ax;
+ let dy:f32=by-ay;
+ let n:usize=index(maxf(math.ceilf(math.sqrtf(dx*dx+dy*dy)/w*4.0f32),1.0f32),1000000);
+ let mut j:usize=0;
+ while j<=n{
+  let t:f32=(j as f32)/(n as f32);
+  let x:f32=math.roundf((blend(ax,bx,t)-ox)*2.0f32/w)+2.0f32;
+  let y:f32=math.roundf((blend(ay,by,t)-oy)*2.0f32/w)+2.0f32;
+  if x>=1.0f32 && y>=1.0f32 && x<((nx-1) as f32) && y<((ny-1) as f32){
+   let k:usize=(y as usize)*nx+(x as usize);
+   sb(m,k,gb(m,k)|bit);
+  }
+  j=j+1;
+ }
+}
+// Follow one bead from a cell. 0 no bead here, 1 supported, 2 floating.
+pub fn vig_follow(marks:*mut u8,nx:usize,start:usize,stack:*mut usize)->i32{
+ let m:usize=@unsafe{marks as usize};
+ let q:usize=@unsafe{stack as usize};
+ if gb(m,start)&1==0{return 0;}
+ sb(m,start,gb(m,start)&254);
+ su(q,0,start);
+ let mut n:usize=1;
+ let mut held:i32=2;
+ while n>0{
+  n=n-1;
+  let k:usize=gu(q,n);
+  let mut row:usize=0;
+  while row<3{
+   let mut col:usize=0;
+   while col<3{
+    let l:usize=k+row*nx+col-nx-1;
+    let b:i32=gb(m,l);
+    if b&6!=0{held=1;}
+    if b&1!=0{sb(m,l,b&254);su(q,n,l);n=n+1;}
+    col=col+1;
+   }
+   row=row+1;
+  }
+ }
+ held
+}
+// Project a painted triangle onto the nearest occupied layer of each cell.
+pub fn vig_paint(rows:*const usize,planes:*const f32,count:usize,nx:usize,ny:usize,tri:*const f32,ox:f32,oy:f32,w:f32,slot:i32){
+ let table:usize=@unsafe{rows as usize};
+ let p:usize=@unsafe{planes as usize};
+ let t:usize=@unsafe{tri as usize};
+ let ax:f32=gf(t,0);
+ let ay:f32=gf(t,1);
+ let az:f32=gf(t,2);
+ let ux:f32=gf(t,3)-ax;
+ let uy:f32=gf(t,4)-ay;
+ let vx:f32=gf(t,6)-ax;
+ let vy:f32=gf(t,7)-ay;
+ let det:f32=ux*vy-uy*vx;
+ if det<0.000000001f32 && det> -0.000000001f32{return;}
+ let x0:usize=index(math.ceilf((minf(minf(ax,gf(t,3)),gf(t,6))-ox)/w),nx);
+ let mut y:usize=index(math.ceilf((minf(minf(ay,gf(t,4)),gf(t,7))-oy)/w),ny);
+ let x1:usize=lower(index(slicer.floorf((maxf(maxf(ax,gf(t,3)),gf(t,6))-ox)/w),nx),nx-1);
+ let y1:usize=lower(index(slicer.floorf((maxf(maxf(ay,gf(t,4)),gf(t,7))-oy)/w),ny),ny-1);
+ while y<=y1{
+  let mut x:usize=x0;
+  while x<=x1{
+   let dx:f32=ox+(x as f32)*w-ax;
+   let dy:f32=oy+(y as f32)*w-ay;
+   let beta:f32=(dx*vy-dy*vx)/det;
+   let gamma:f32=(ux*dy-uy*dx)/det;
+   if beta>= -0.00001f32 && gamma>= -0.00001f32 && beta+gamma<=1.00001f32{
+    let z:f32=az+beta*(gf(t,5)-az)+gamma*(gf(t,8)-az);
+    let mut lo:usize=0;
+    let mut hi:usize=count;
+    while lo<hi{
+     let mid:usize=(lo+hi)/2;
+     if gf(p,mid*3)<z{lo=mid+1;}else{hi=mid;}
+    }
+    if det>0.0f32{if lo>0{lo=lo-1;}}
+    else if lo==count{lo=count-1;}
+    let m:usize=gu(table,lo);
+    let j:usize=y*nx+x;
+    let b:i32=gb(m,j);
+    if b&2!=0{sb(m,j,(b&31)|(slot<<5));}
+   }
+   x=x+1;
+  }
+  y=y+1;
+ }
+}
+fn emit(out:usize,n:usize,ox:f32,oy:f32,w:f32,vert:i32,row:usize,from:usize,to:usize,kind:i32,slot:i32){
+ let half:f32=w*0.5f32;
+ let mut ax:f32=0.0f32;
+ let mut ay:f32=0.0f32;
+ let mut bx:f32=0.0f32;
+ let mut by:f32=0.0f32;
+ if vert!=0{
+  ax=ox+(row as f32)*w;bx=ax;
+  ay=oy+(from as f32)*w-half;by=oy+(to as f32)*w+half;
+ }else{
+  ay=oy+(row as f32)*w;by=ay;
+  ax=ox+(from as f32)*w-half;bx=ox+(to as f32)*w+half;
+ }
+ if row%2==1{
+  let tx:f32=ax;ax=bx;bx=tx;
+  let ty:f32=ay;ay=by;by=ty;
+ }
+ draw(out,n,ax,ay,bx,by,kind,slot);
+}
+fn share(row:usize,percent:f32)->i32{
+ if slicer.floorf(((row+1) as f32)*percent/100.0f32)>slicer.floorf((row as f32)*percent/100.0f32){return 1;}
+ 0
+}
+// Straight infill and skins. Records are ax, ay, bx, by, kind, slot.
+pub fn vig_infill(mask:*const u8,nx:usize,ny:usize,ox:f32,oy:f32,w:f32,vert:i32,gyroid:i32,dense:f32,surface:f32,out:*mut u8)->usize{
+ let m:usize=@unsafe{mask as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut rows:usize=ny;
+ let mut cols:usize=nx;
+ if vert!=0{rows=nx;cols=ny;}
+ let mut n:usize=0;
+ let mut row:usize=0;
+ while row<rows{
+  let skin:i32=share(row,surface);
+  let sparse:i32=share(row,dense);
+  let mut start:usize=0;
+  let mut prev:i32=0;
+  let mut tool:i32=0;
+  let mut x:usize=0;
+  while x<=cols{
+   let mut b:i32=0;
+   if x<cols{
+    if vert!=0{b=gb(m,x*nx+row);}else{b=gb(m,row*nx+x);}
+   }
+   let mut kind:i32=0;
+   if b&2!=0{
+    if b&4!=0{if skin==1{kind=3;}}
+    else if gyroid==0 && sparse==1{kind=2;}
+   }
+   let mut slot:i32=0;
+   if kind==3{slot=b>>5;}
+   if kind!=prev || slot!=tool{
+    if prev!=0{emit(o,n,ox,oy,w,vert,row,start,x-1,prev,tool);n=n+1;}
+    start=x;prev=kind;tool=slot;
+   }
+   x=x+1;
+  }
+  row=row+1;
+ }
+ n
+}
+// Support base (contact=0) and interface hatching, one direction per call.
+pub fn vig_hatch(mask:*const u8,nx:usize,ny:usize,ox:f32,oy:f32,w:f32,vert:i32,contact:i32,first:i32,pitch:usize,lower_pitch:usize,out:*mut u8)->usize{
+ let m:usize=@unsafe{mask as usize};
+ let o:usize=@unsafe{out as usize};
+ let mut rows:usize=ny;
+ let mut cols:usize=nx;
+ if vert!=0{rows=nx;cols=ny;}
+ let mut n:usize=0;
+ let mut row:usize=0;
+ while row<rows{
+  let mut start:usize=0;
+  let mut open:i32=0;
+  let mut x:usize=0;
+  while x<=cols{
+   let mut b:i32=0;
+   if x<cols{
+    if vert!=0{b=gb(m,x*nx+row);}else{b=gb(m,row*nx+x);}
+   }
+   let mut on:i32=0;
+   if contact!=0{
+    if b&16!=0{
+     let mut p:usize=pitch;
+     if b&128!=0{p=lower_pitch;}
+     if b&64!=0 || row%p==0{on=1;}
+    }
+   }else if b&8!=0 && (row%pitch==0 || first!=0){on=1;}
+   if on==1 && open==0{start=x;open=1;}
+   if on==0 && open==1{
+    emit(o,n,ox,oy,w,vert,row,start,x-1,4+contact,0);n=n+1;open=0;
+   }
+   x=x+1;
+  }
+  row=row+1;
+ }
+ n
+}
+fn wave(x:f32,y:f32,sn:f32,cs:f32,sz:f32,cz:f32,freq:f32)->f32{
+ let u:f32=(x*cs-y*sn)*freq;
+ let v:f32=(x*sn+y*cs)*freq;
+ runtime.sinf(u)*runtime.cosf(v)+runtime.sinf(v)*cz+sz*runtime.cosf(u)
+}
+// March the implicit gyroid at one Z. Segment ends are in units of 10 microns.
+pub fn vig_gyroid(mask:*const u8,area:usize,nx:usize,ox:f32,oy:f32,w:f32,o:*const f32,out:*mut f32)->usize{
+ let m:usize=@unsafe{mask as usize};
+ let opt:usize=@unsafe{o as usize};
+ let dst:usize=@unsafe{out as usize};
+ let sn:f32=gf(opt,0);
+ let cs:f32=gf(opt,1);
+ let sz:f32=gf(opt,2);
+ let cz:f32=gf(opt,3);
+ let freq:f32=gf(opt,4);
+ let half:f32=w*0.5f32;
+ let mut n:usize=0;
+ let mut j:usize=0;
+ while j<area{
+  if gb(m,j)&6==2{
+   let x:f32=ox+((j%nx) as f32)*w;
+   let y:f32=oy+((j/nx) as f32)*w;
+   let a:f32=wave(x-half,y-half,sn,cs,sz,cz,freq);
+   let b:f32=wave(x+half,y-half,sn,cs,sz,cz,freq);
+   let c:f32=wave(x+half,y+half,sn,cs,sz,cz,freq);
+   let d:f32=wave(x-half,y+half,sn,cs,sz,cz,freq);
+   let mut k:usize=0;
+   let mut held:i32=0;
+   let mut hx:f32=0.0f32;
+   let mut hy:f32=0.0f32;
+   while k<4{
+    let mut v0:f32=a;
+    let mut v1:f32=b;
+    let mut x0:f32=x-half;
+    let mut y0:f32=y-half;
+    let mut x1:f32=x+half;
+    let mut y1:f32=y-half;
+    if k==1{v0=b;v1=c;x0=x+half;y1=y+half;}
+    if k==2{v0=c;v1=d;x0=x+half;y0=y+half;x1=x-half;y1=y+half;}
+    if k==3{v0=d;v1=a;y0=y+half;x1=x-half;}
+    if (v0<0.0f32 && v1>=0.0f32) || (v0>=0.0f32 && v1<0.0f32){
+     let t:f32=v0/(v0-v1);
+     let px:f32=math.roundf(blend(x0,x1,t)*100.0f32);
+     let py:f32=math.roundf(blend(y0,y1,t)*100.0f32);
+     if held==1{
+      held=0;
+      if px!=hx || py!=hy{
+       sf(dst,n*4,hx);sf(dst,n*4+1,hy);sf(dst,n*4+2,px);sf(dst,n*4+3,py);
+       n=n+1;
+      }
+     }else{held=1;hx=px;hy=py;}
+    }
+    k=k+1;
+   }
+  }
+  j=j+1;
+ }
+ n
+}

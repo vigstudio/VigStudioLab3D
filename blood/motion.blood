@@ -1,0 +1,182 @@
+
+// ---------------------------------------------------------------------------
+// G-code text and material use. Lines use the layout in slicer.blood.
+bridge "C" motion {
+ fn sqrtf(x:f32)->f32;
+ fn floor(x:f64)->f64;
+}
+// Fixed point text, rounded half to even like the Rust formatter. A 24-bit
+// mantissa times a million still fits a double, so the scaling is exact.
+fn digits(out:usize,at:usize,x:f32,places:usize)->usize{
+ let mut n:usize=at;
+ let mut v:f64=x as f64;
+ if x<0.0f32{sb(out,n,45);n=n+1;v= -v;}
+ let mut unit:i64=1i64;
+ let mut i:usize=0;
+ while i<places{unit=unit*10i64;i=i+1;}
+ v=v*(unit as f64);
+ if !(v<1000000000000000.0f64){v=0.0f64;}
+ let base:f64=motion.floor(v);
+ let mut whole:i64=base as i64;
+ let rest:f64=v-base;
+ if rest>0.5f64{whole=whole+1i64;}
+ if rest==0.5f64 && whole%2i64==1i64{whole=whole+1i64;}
+ // Digits come out backwards, so count them first.
+ let mut len:usize=places+1;
+ let mut t:i64=whole/unit/10i64;
+ while t>0i64{len=len+1;t=t/10i64;}
+ let mut end:usize=n+len;
+ if places>0{end=end+1;}
+ let next:usize=end;
+ i=0;
+ while i<len{
+  if places>0 && i==places{end=end-1;sb(out,end,46);}
+  end=end-1;
+  sb(out,end,48+((whole%10i64) as i32));
+  whole=whole/10i64;
+  i=i+1;
+ }
+ next
+}
+fn two(out:usize,n:usize,a:i32,b:i32)->usize{
+ sb(out,n,a);sb(out,n+1,b);
+ n+2
+}
+// " F" value and line end.
+fn feed(out:usize,at:usize,v:f32)->usize{
+ let mut n:usize=two(out,at,32,70);
+ n=digits(out,n,v,0);
+ sb(out,n,10);
+ n+1
+}
+// "G1 " followed by an axis letter.
+fn go(out:usize,at:usize,axis:i32)->usize{
+ let n:usize=two(out,at,71,49);
+ two(out,n,32,axis)
+}
+fn goxy(out:usize,at:usize,x:f32,y:f32)->usize{
+ let mut n:usize=go(out,at,88);
+ n=digits(out,n,x,4);
+ n=two(out,n,32,89);
+ digits(out,n,y,4)
+}
+// "M204 S" value and line end.
+fn accel(out:usize,at:usize,v:f32)->usize{
+ let mut n:usize=two(out,at,77,50);
+ n=two(out,n,48,52);
+ n=two(out,n,32,83);
+ n=digits(out,n,v,0);
+ sb(out,n,10);
+ n+1
+}
+fn span(l:usize,i:usize)->f32{
+ let dx:f32=lf(l,i,0)-lf(l,i,2);
+ let dy:f32=lf(l,i,1)-lf(l,i,3);
+ motion.sqrtf(dx*dx+dy*dy)
+}
+// One run of lines printed with the same filament.
+// p: 0 z, 1 height, 2 travel feed, 3 lift feed, 4 travel acceleration,
+//  5 minimum travel for retraction, 6 retract length, 7 retract feed,
+//  8 restore feed, 9 lift, 10 speed limit for cooling, 11 volumetric limit,
+//  12 first run of the layer, 13 directly after a filament change,
+//  14.. acceleration, 20.. speed, 26.. flow, 32.. width, each per line kind,
+//  38 length to restore after a filament change.
+// s: last x, last y, position known, acceleration.
+// Writes at most 400 bytes per line.
+pub fn vig_moves(lines:*const u8,count:usize,p:*const f32,s:*mut f32,out:*mut u8)->usize{
+ let l:usize=@unsafe{lines as usize};
+ let par:usize=@unsafe{p as usize};
+ let st:usize=@unsafe{s as usize};
+ let o:usize=@unsafe{out as usize};
+ let z:f32=gf(par,0);
+ let mut n:usize=0;
+ let mut i:usize=0;
+ while i<count{
+  let ax:f32=lf(l,i,0);
+  let ay:f32=lf(l,i,1);
+  let bx:f32=lf(l,i,2);
+  let by:f32=lf(l,i,3);
+  let kind:usize=lk(l,i) as usize;
+  let mut start:i32=0;
+  let mut change:i32=0;
+  if i==0{
+   if gf(par,12)>0.0f32{start=1;}
+   if gf(par,13)>0.0f32{change=1;}
+  }
+  let known:f32=gf(st,2);
+  if start==1 || known==0.0f32 || gf(st,0)!=ax || gf(st,1)!=ay{
+   let mut pull:f32=0.0f32;
+   let dx:f32=gf(st,0)-ax;
+   let dy:f32=gf(st,1)-ay;
+   if known==0.0f32{pull=gf(par,6);}
+   else if motion.sqrtf(dx*dx+dy*dy)>=gf(par,5){pull=gf(par,6);}
+   let mut hop:f32=0.0f32;
+   if change==1{pull=gf(par,38);hop=3.0f32;}
+   else if pull>0.0f32{hop=gf(par,9);}
+   if change==0{
+    if pull>0.0f32{
+     n=go(o,n,69);sb(o,n,45);
+     n=digits(o,n+1,pull,4);
+     n=feed(o,n,gf(par,7));
+    }
+    if hop>0.0f32{
+     n=go(o,n,90);
+     n=digits(o,n,z+hop,4);
+     n=feed(o,n,gf(par,3));
+    }
+   }
+   n=accel(o,n,gf(par,4));
+   n=goxy(o,n,ax,ay);
+   n=feed(o,n,gf(par,2));
+   if hop>0.0f32 || start==1{
+    n=go(o,n,90);
+    n=digits(o,n,z,4);
+    n=feed(o,n,gf(par,3));
+   }
+   if pull>0.0f32{
+    n=go(o,n,69);
+    n=digits(o,n,pull,4);
+    n=feed(o,n,gf(par,8));
+   }
+   sf(st,3,0.0f32);
+  }
+  let a:f32=gf(par,14+kind);
+  if a!=gf(st,3){n=accel(o,n,a);sf(st,3,a);}
+  let area:f32=vig_area(gf(par,32+kind),gf(par,1),gf(par,26+kind));
+  let mut v:f32=minf(gf(par,20+kind),gf(par,10));
+  v=minf(v,gf(par,11)/area);
+  v=minf(v,gf(par,2)/60.0f32);
+  n=goxy(o,n,bx,by);
+  n=two(o,n,32,69);
+  n=digits(o,n,span(l,i)*area/2.405282f32,6);
+  n=feed(o,n,v*60.0f32);
+  sf(st,0,bx);sf(st,1,by);sf(st,2,1.0f32);
+  i=i+1;
+ }
+ n
+}
+// Grams, purged grams and cost for one layer.
+// width: per kind. slots: density, flow, price for four slots.
+// purge: grams for every old and new slot. t: totals, then last slot + 1.
+pub fn vig_weigh(lines:*const u8,count:usize,h:f32,widths:*const f32,slots:*const f32,purge:*const f32,t:*mut f32){
+ let l:usize=@unsafe{lines as usize};
+ let w:usize=@unsafe{widths as usize};
+ let s:usize=@unsafe{slots as usize};
+ let q:usize=@unsafe{purge as usize};
+ let sum:usize=@unsafe{t as usize};
+ let mut last:usize=gf(sum,3) as usize;
+ let mut i:usize=0;
+ while i<count{
+  let kind:usize=lk(l,i) as usize;
+  let slot:usize=lt(l,i) as usize;
+  let mut extra:f32=0.0f32;
+  if last!=0 && last!=slot+1{extra=gf(q,(last-1)*4+slot);}
+  let grams:f32=span(l,i)*h*(gf(w,kind)-0.214602f32*h)*gf(s,slot*3)*gf(s,slot*3+1)+extra;
+  sf(sum,0,gf(sum,0)+grams);
+  sf(sum,1,gf(sum,1)+extra);
+  sf(sum,2,gf(sum,2)+grams*gf(s,slot*3+2)/1000.0f32);
+  last=slot+1;
+  i=i+1;
+ }
+ sf(sum,3,last as f32);
+}

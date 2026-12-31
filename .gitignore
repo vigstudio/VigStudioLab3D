@@ -1,0 +1,9 @@
+/target/
+/desktop/target/
+/desktop/node_modules/
+/desktop/gen/
+/blood/build/
+/blood/build-native/
+/desktop/ui/app.js
+/*.png
+__pycache__/

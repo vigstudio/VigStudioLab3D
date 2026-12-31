@@ -1,0 +1,14 @@
+<!doctype html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VigStudio Lab 3D Printer</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header id="menubar"><strong>VigStudio Lab</strong><div id="modes"><button id="model" class="on">Chuẩn bị</button><button id="preview">Xem lớp</button><button id="movie">Mô phỏng</button></div><div id="file"></div><div id="machine"></div></header>
+<div id="ribbon"><button id="open" title="Mở STL hoặc 3MF (Ctrl + O)"><i data-lucide="folder-open"></i>Mở</button><button id="library" title="Thư viện mẫu"><i data-lucide="library"></i>Thư viện</button><button id="save" class="needs" title="Lưu bản sao 3MF (Ctrl + S)"><i data-lucide="save"></i>Lưu</button><hr><div id="tools3d"></div><div class="grow"></div><hr><button id="export" disabled title="Xuất tệp G-code"><i data-lucide="file-box"></i>G-code</button><button id="slice" class="go needs" title="Ctrl + Enter"><i data-lucide="slice"></i>Cắt lớp</button><button id="print" class="go" hidden title="Ctrl + Enter"><i data-lucide="printer"></i>In</button></div>
+<main><article id="stage"><div id="view"></div><canvas id="layer"></canvas><canvas id="triad" width="144" height="144"></canvas>
+<div id="viewbar"><div id="angles"><button id="iso">Phối cảnh</button><button id="top">Trên</button><button id="front">Trước</button><button id="side">Phải</button><button id="bottom">Dưới</button></div><div id="tools"><button title="Vừa khung (0)" id="fit"><i data-lucide="scan"></i></button><button title="Phóng to" id="plus"><i data-lucide="plus"></i></button><button title="Thu nhỏ" id="minus"><i data-lucide="minus"></i></button><button title="Hiện / ẩn bàn in" id="bed"><i data-lucide="grid-3x3"></i></button></div></div>
+<div id="tower"></div><div id="chip" hidden></div>
+<div id="slider"></div>
+<div id="empty"><h1>Chưa có mô hình</h1><table><tr><td><button id="browse">Mở tệp…</button></td><td>STL, 3MF, OBJ, GLB · Ctrl + O hoặc kéo vào</td></tr><tr><td><button id="browseLibrary">Thư viện mẫu…</button></td><td>32 mẫu có sẵn để in thử</td></tr></table></div>
+</article>
+<aside><nav id="rail"></nav><section id="help"></section><div id="panel"></div><div id="quick" hidden></div></aside></main>
+<footer><span id="status">Khởi động bộ cắt…</span><span id="hint"></span><span id="cursor"></span><span id="stats"></span></footer>
+<dialog id="popup"></dialog><div id="veil" hidden><div><div class="spinner"></div><span></span></div></div>
+<script src="app.js"></script></body></html>
