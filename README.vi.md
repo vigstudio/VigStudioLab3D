@@ -175,4 +175,10 @@ Phép offset đa giác dùng Clipper2, phép toán khối dùng Manifold.
 - `a1.json` chứa hồ sơ và G-code máy A1 của [Bambu Studio](https://github.com/bambulab/BambuStudio); `desktop/settings.json` được tạo từ định nghĩa thông số của phần mềm này. Bambu Studio dùng giấy phép AGPL-3.0.
 - Mẫu trong thư viện thuộc về tác giả của chúng: [NASA](https://github.com/nasa/NASA-3D-Resources), Prusa (GPL v2) và RainnWorks (CC BY-NC-SA 4.0). Mỗi mẫu trong ứng dụng có liên kết tới nguồn. Ảnh thu nhỏ nằm ở `desktop/ui/models`.
 
+## Giấy phép
+
+[GNU Affero General Public License v3.0](LICENSE). Nếu bạn chia sẻ bản đã sửa, hoặc cho người khác dùng bản đó qua mạng, bạn phải cung cấp mã nguồn của nó theo cùng giấy phép.
+
+Mẫu trong thư viện và ảnh thu nhỏ của chúng giữ giấy phép của tác giả, đã ghi ở trên.
+
 Đây là dự án độc lập, không liên kết với Bambu Lab và không được Bambu Lab bảo trợ.

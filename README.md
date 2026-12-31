@@ -177,4 +177,10 @@ Polygon offsets use Clipper2 and solid operations use Manifold.
 - `a1.json` holds the A1 profile and machine G-code from [Bambu Studio](https://github.com/bambulab/BambuStudio), and `desktop/settings.json` is derived from its setting definitions. Bambu Studio is licensed under AGPL-3.0.
 - Library models belong to their authors: [NASA](https://github.com/nasa/NASA-3D-Resources), Prusa (GPL v2) and RainnWorks (CC BY-NC-SA 4.0). Each entry in the app links to its source. Thumbnails are in `desktop/ui/models`.
 
+## License
+
+[GNU Affero General Public License v3.0](LICENSE). If you share a modified version, or let people use one over a network, you must offer them its source code under the same license.
+
+The library models and their thumbnails keep their authors' licenses, listed above.
+
 This is an independent project, not affiliated with or endorsed by Bambu Lab.
